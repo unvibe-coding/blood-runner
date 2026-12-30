@@ -238,7 +238,7 @@ function layout() {
   V.W = Math.max(1, rect.width); V.H = Math.max(1, rect.height); V.dpr = Math.min(window.devicePixelRatio || 1, 2);
   cv.width = Math.round(V.W * V.dpr); cv.height = Math.round(V.H * V.dpr);
   const land = V.W > V.H;
-  V.px = V.W * (land ? 0.22 : 0.27); V.baseY = V.H * (land ? 0.56 : 0.68); // landscape: the ground higher up, so there is black below the drips for the hint and the home indicator
+  V.px = V.W * (land ? 0.22 : 0.27); V.baseY = V.H * (land ? 0.66 : 0.68); // landscape: the ground higher up, so there is black below the drips for the hint and the home indicator
   V.scale0 = Math.min(V.W / 360, V.H / 400); V.ps0 = V.scale0 / 3;
   const fs = clamp(Math.min(V.W * 0.139, V.H * 0.095), 28, 84);
   st.setProperty('--fs', fs + 'px'); st.setProperty('--gy', V.baseY + 'px'); st.setProperty('--hy', (land ? V.H * 0.165 : 62 * V.scale0 + 16) + 'px');
@@ -512,7 +512,7 @@ function render(alpha, dt) {
   g.setTransform(dpr, 0, 0, dpr, shx * dpr, shy * dpr);
   if (skyG.ok) g.drawImage(skyG, -12, -12, W + 24, H + 24); else { g.fillStyle = '#5a0a22'; g.fillRect(0, 0, W, H); } // (no sky canvas: a flat colour, so the frame is still cleared)
   // moon with halo: almost still
-  const mxp = W * 0.648 - ix * 0.0006 * sc, myp = baseY - 500 * ps + camY * sc * 0.01;
+  const mxp = W * (W > V.H ? 0.73 : 0.648) - ix * 0.0006 * sc, myp = baseY - (W > V.H ? 460 : 500) * ps + camY * sc * 0.01;
   g.drawImage(moon.halo.c, mxp - 620 * ps, myp - 620 * ps, 1240 * ps, 1240 * ps);
   g.drawImage(moon.disc.c, mxp - 320 * ps, myp - 320 * ps, 640 * ps, 640 * ps);
   const tileAt = (L, drift) => {

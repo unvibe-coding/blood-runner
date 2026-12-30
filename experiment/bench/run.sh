@@ -10,7 +10,7 @@ if [ -f $R/c-1/drip.c ]; then
 fi
 if [ -f $R/rust-1/drip.rs ]; then
   cp $R/rust-1/drip.rs "$T/" && printf 'mod drip;\n#[unsafe(no_mangle)] pub unsafe extern "C" fn drip_init(p: *mut f64, n: usize, seed: u32, wait: u32) { drip::drip_init(unsafe { std::slice::from_raw_parts_mut(p, n) }, seed, wait) }\n#[unsafe(no_mangle)] pub unsafe extern "C" fn drip_step(p: *mut f64, n: usize, held: u32) { drip::drip_step(unsafe { std::slice::from_raw_parts_mut(p, n) }, held) }\n' > "$T/lib.rs" \
-  && rustc --edition 2024 -C opt-level=3 -C panic=abort --crate-type staticlib "$T/lib.rs" -o "$T/librust.a" 2> /dev/null && $CC -DSLICE driver.c "$T/librust.a" -o "$T/rust" && echo "rust native:    $("$T/rust")"
+  && rustc --edition 2024 -C opt-level=3 ${RUSTX:-} -C panic=abort --crate-type staticlib "$T/lib.rs" -o "$T/librust.a" 2> /dev/null && $CC -DSLICE driver.c "$T/librust.a" -o "$T/rust" && echo "rust native:    $("$T/rust")"
 fi
 echo "blood wasm:     $(node wasm.mjs $R/with-2/drip.wasm)  $(size $R/with-2/drip.wasm) bytes"
 if [ -f $R/c-1/drip.c ]; then
