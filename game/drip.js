@@ -690,9 +690,9 @@ function die() {
   endTimer = setTimeout(() => {
     el.endScore.textContent = fmt(sc);
     const n = fmt(sc).length - (fmt(sc).match(/,/g) || []).length * 0.55;
-    el.endScore.style.fontSize = Math.min(260, V.H * 0.2, V.W * 0.88 / (0.62 * Math.max(n, 3.6))) + 'px';
+    el.endScore.style.setProperty('--n', Math.max(n, 3)); el.endScore.style.fontSize = Math.min(260, V.H * 0.2, V.W * 0.88 / (0.62 * Math.max(n, 3.6))) + 'px';
     el.endBest.textContent = isNew ? 'new best' : 'best ' + fmt(prevBest); el.endBest.classList.toggle('new', isNew);
-    el.shareText.textContent = 'share'; el.end.classList.add('on'); el.end.setAttribute('aria-hidden', 'false'); cardT = setTimeout(() => makeCard().catch(() => {}), 1000);
+    el.shareText.textContent = 'share'; el.end.classList.add('on'); el.end.setAttribute('aria-hidden', 'false'); clearTimeout(copiedT); cardT = setTimeout(() => makeCard().catch(() => {}), 1000);
   }, 350);
   const x = S[2], y = S[3] + 22;
   for (let i = 0, n = few(32); i < n; i++) { const a = Math.random() * TAU, sp = rnd(110, 520) * (i < 8 ? 0.55 : 1); spawn(D_DROP, x + rnd(-7, 7), y + rnd(-9, 9), Math.cos(a) * sp, Math.abs(Math.sin(a)) * sp * 0.8 + 110, rnd(1.7, 2.6), i < 8 ? rnd(5.5, 8.5) : rnd(2.6, 6.2), 0, 1500, 2); }
@@ -873,7 +873,7 @@ function bindInput() {
 function showMute() { el.mute.setAttribute('aria-pressed', muted); el.mute.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound'); }
 // ---------------------------------------------------------------- the picture to share
 const CW = 1080, CH = 1350, DROP = new Path2D('M12 1C15 10 23 15 23 21a11 11 0 0 1-22 0C1 15 9 10 12 1Z');
-let snap = null, moment = null, card = null, cardT = 0, cardN = 0; // snap: the last frame of the run; moment: where the drop and what ended the run are on it; card: the JPEG; cardN counts the runs, so that a picture that comes late is dropped
+let snap = null, moment = null, card = null, cardT = 0, cardN = 0, copiedT = 0; // snap: the last frame of the run; moment: where the drop and what ended the run are on it; card: the JPEG; cardN counts the runs, so that a picture that comes late is dropped
 const addr = () => (/^(localhost|[\d.]+|\[.*\]|.*\.local)$/.test(location.hostname) ? 'play.brixus365.com/blood-runner' : (location.host + location.pathname).replace(/^www\./, '').replace(/(\/index\.html)?\/*$/, ''));
 function keepMoment() { // called while the canvas still shows the last frame: one drawImage, into a canvas that stays
   const d = V.dpr, k = V.scale * d, X = x => (V.px + (x - S[2]) * V.scale) * d, Y = y => (V.baseY + (V.camY - y) * V.scale) * d, r = [X(S[2]) - 28 * k, Y(S[3] + 78), X(S[2]) + 30 * k, Y(S[3])]; // r: the drop with its hat, then what ended the run
@@ -919,16 +919,17 @@ function paintText(x, m) {
   f(500, 32); x.fillStyle = '#ffb9a6'; x.fillText('Made by Brixus365', CW / 2, 1316);
 }
 const png = f => createImageBitmap(f).then(b => encode(b, 'image/png').finally(() => b.close())); // the clipboard takes png
-let copiedT = 0;
+const say = (t, ms) => { el.shareText.textContent = t; clearTimeout(copiedT); copiedT = setTimeout(() => (el.shareText.textContent = 'share'), ms); };
 async function share() {
   const url = 'https://' + addr(), text = `I ran ${fmt(S[9])} in Blood Runner. Can you beat it?`, all = text + ' ' + url, file = card?.file;
+  if (navigator.share) try { navigator.clipboard.writeText(url).then(() => say('link copied: add it as a sticker', 10000), () => {}); } catch {} // Instagram takes no link with a story: he adds it there by hand. Not awaited: iPhones only share inside the tap
   if (file && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], text: all }); return; } catch (e) { if (e?.name === 'AbortError') return; } } // the link in the text: an app that keeps the caption of a picture keeps the link
   if (navigator.share) { try { await navigator.share({ text, url }); return; } catch (e) { if (e?.name === 'AbortError') return; } }
   let ok = 0;
   if (file && window.ClipboardItem) { try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([all], { type: 'text/plain' }), 'image/png': png(file) })]); ok = 2; } catch {} }
   if (!ok) { try { await navigator.clipboard.writeText(all); ok = 1; } catch {} }
   if (!ok) { const t = document.createElement('textarea'); t.value = all; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0'; document.body.appendChild(t); t.select(); t.setSelectionRange(0, 9999); try { ok = +document.execCommand('copy'); } catch {} t.remove(); }
-  el.shareText.textContent = ok > 1 ? 'copied with picture' : ok ? 'copied' : 'could not copy'; clearTimeout(copiedT); copiedT = setTimeout(() => (el.shareText.textContent = 'share'), 1500);
+  say(ok > 1 ? 'copied with picture' : ok ? 'copied' : 'could not copy', 1500);
 }
 
 // ---------------------------------------------------------------- boot

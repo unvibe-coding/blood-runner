@@ -1,8 +1,8 @@
 Size of the game, in bytes (gzip: about what a phone downloads; the font is already compressed)
 
 file               plain      gzip
-drip.js            86490     30525
+drip.js            86862     30650
 drip.wasm          17557      6925
 Geist.woff2        29288     29288
-index.html         11953      4291
-whole page        145288     71029
+index.html         12126      4379
+whole page        145833     71242

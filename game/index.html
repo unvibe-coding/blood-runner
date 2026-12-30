@@ -60,7 +60,7 @@ button:focus-visible{outline:3px solid #fff3ea;outline-offset:3px}
 #endBest.new::before,#endBest.new::after{content:"";width:.6em;height:.8em;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 32'%3E%3Cpath d='M12 1C15 10 23 15 23 21a11 11 0 0 1-22 0C1 15 9 10 12 1Z' fill='%23ff8f80'/%3E%3C/svg%3E") center/contain no-repeat}
 #again{margin-top:clamp(26px,6vh,52px);font-weight:600;font-size:clamp(24px,7.4vw,36px);letter-spacing:.005em;color:#fff3ea;text-shadow:0 2px 22px rgba(255,70,80,.65)}
 #again span{display:inline-block;animation:pulse 1.7s ease-in-out infinite}
-#share{pointer-events:auto;margin-top:clamp(18px,4vh,34px);display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 18px 0 14px;border-radius:99px;font-weight:500;font-size:15px;color:#ffd9c9;background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 1.5px rgba(255,185,166,.5)}
+#share{pointer-events:auto;margin-top:clamp(18px,4vh,34px);display:inline-flex;align-items:center;gap:8px;min-height:44px;max-width:calc(100vw - 16px);padding:0 18px 0 14px;border-radius:99px;font-weight:500;font-size:15px;color:#ffd9c9;background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 1.5px rgba(255,185,166,.5)}
 #share:active{background:rgba(255,255,255,.16)}
 #share svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 #end footer{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 18px);font-size:11.5px;line-height:1.5;color:rgba(255,185,166,.72);letter-spacing:.01em}
@@ -79,7 +79,7 @@ button:focus-visible{outline:3px solid #fff3ea;outline-offset:3px}
  #end{padding-bottom:calc(env(safe-area-inset-bottom) + 84px)}
  #end .panel{flex-direction:row;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 28px;max-width:92vw}
  #end .panel>div{width:auto}
- #endScore{font-size:min(30vh,120px)!important}
+ #endScore{font-size:min(30vh,120px,calc((92vw - 300px)/(.62*var(--n,3))))!important} /* a long score gets smaller, so that the button stays beside it and does not slip under the links */
  #again{margin-top:0}
  #share{margin-top:10px}
  #end .col{display:flex;flex-direction:column;align-items:center}
