@@ -220,7 +220,8 @@ pub fn Auto.tick(mut a: Auto, mut g: Game, win: Id, app: Id, t: f64) needs { Mac
         }
     } else if a.stage == 15 {
         if dt > 1.8 {
-            check("window is back", showing(win))
+            check("window is back", showing_test(win))
+            say("selftest: in front ${Mac.win_key(win)}, app active ${Mac.is_active(app)}, visible part ${Mac.win_occlusion(win)}")
             check("still paused", g.phase == .Pause || g.phase == .Wait)
             post_key(g, win, app, true, KEY_SPACE, 0)
             a.go(16, t)
@@ -416,7 +417,7 @@ pub fn shots(a: Vec<str>, at: u64) -> u8 needs { Mac, std.Unsafe, std.sys.Stdio 
     0
 }
 
-pub fn window_main(a: Vec<str>) -> u8 needs { Mac, std.Unsafe, std.sys.Stdio } {
+pub fn window_main(a: Vec<str>) -> u8 needs { Mac, bloodrunner.sound.Audio, std.Unsafe, std.sys.Stdio } {
     let kind: u64 = 0
     let keep_args = false
     let secs = 30.0
@@ -454,13 +455,15 @@ pub fn window_main(a: Vec<str>) -> u8 needs { Mac, std.Unsafe, std.sys.Stdio } {
     g.fx.rm = g.rm
     g.start(new_seed(), true)
     Mac.win_front(win, .None)
-    Mac.activate(app, true)
+    if kind != BENCH { Mac.activate(app, true) } // the speed test leaves the keyboard to whoever is working
+    if kind == BENCH && mode == "mute" { g.muted = true }
     Mac.finish_launching(app)
+    let snd = sound.Sounds.new(if kind == 0 { 1.0 } else { 0.0 }) // the tests are silent
     let au = Auto.new(kind, secs, mode)
     let st = Stats.new()
     let u0 = usage(st.buf, st.ru)
     let t0 = Mac.now()
-    run_window(mut g, app, win, mut au, mut st)
+    run_window(mut g, mut snd, app, win, mut au, mut st)
     let u1 = usage(st.buf, st.ru)
     if kind == BENCH { report(g, st, Mac.now() - t0, u0, u1, Mac.screen_fps(Mac.main_screen(Mac.k_screen())).to_f64()) }
     if kind == SELF { say("selftest: exited") }

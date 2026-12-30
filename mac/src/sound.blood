@@ -1,0 +1,432 @@
+namespace bloodrunner.sound
+
+// Blood Runner's sound, computed once as samples and played through AVAudioPlayer. No callbacks, no files.
+// Every sound is a port of the page's tone() / noise() (drip.js): same curves, same numbers, same Web Audio maths:
+//  - the frequency and the gain move on exponentialRampToValueAtTime curves; the oscillator's phase is the integral of the frequency;
+//  - a highpass takes its Q in dB (alpha = sin(w) / (2 * 10^(Q/20))), a bandpass its plain Q (alpha = sin(w) / (2 Q));
+//    the filter's frequency moves with the ramp, its coefficients are worked out for every sample;
+//  - the noise buffer is one second of white noise, read from a random start (rounded to a frame, as the browsers do).
+// The page's master gain is 0.3, and a DynamicsCompressor (threshold -9 dB, knee 6, ratio 10) sits behind it. The page's sounds stay below
+// its threshold, where it only adds its fixed make-up gain 1.5271826912831865 (= (1 / curve(1))^0.6, measured in WebKit and Chromium, and equal
+// to the formula): so the level the page really plays is 0.3 * 1.52718. That is baked in. A sum that would still go past 0.8 is rounded off
+// softly towards 1 (a tanh knee), never wrapped.
+
+const RATE: u64 = 48000
+const SR: f64 = 48000.0
+const TAU: f64 = 6.283185307179586
+const MASTER: f64 = 0.3 * 1.5271826912831865
+const KNEE: f64 = 0.8
+const NOISE_SEED: u32 = 20240611
+
+// the slots: 0 jump, 1..=8 collect 0..7, 9 pop, 10..=12 burst variants, 13..=16 land at strength 0, 1/3, 2/3, 1
+const SLOTS: u64 = 17
+const COLLECT0: u64 = 1
+const POP: u64 = 9
+const BURST0: u64 = 10
+const LAND0: u64 = 13
+const BURSTS: u64 = 3
+const LANDS: u64 = 4
+const PENT: [u64; 8] = [0, 2, 4, 7, 9, 12, 14, 16]
+
+@repr(transparent) @derive(Copy) priv struct Obj { priv raw: u64 }
+
+extern service Audio {
+    @objc_class("NSData") fn c_data() -> Obj
+    @objc_class("AVAudioPlayer") fn c_player() -> Obj
+    @objc("alloc") fn alloc(c: Obj) -> Obj
+    @objc("release") fn release(o: Obj)
+    @objc("initWithBytes:length:") fn data_init(d: Obj, bytes: [u8]) -> Obj
+    @objc("initWithData:error:") fn player_init(p: Obj, d: Obj, err: Option<Obj>) -> Option<Obj>
+    @objc("setCurrentTime:") fn set_time(p: Obj, t: f64)
+    @objc("setVolume:") fn set_volume(p: Obj, v: f32)
+    @objc("setNumberOfLoops:") fn set_loops(p: Obj, n: i64)
+    // play and stop wait for the audio engine (4 to 30 ms; 130 ms the first time) and so does any other call on a player meanwhile
+    // (setVolume: 10 to 60 ms), so they are sent to a thread of their own, one at a time per player; the calls above are only used when muting
+    @objc("performSelectorInBackground:withObject:") fn in_background(o: Obj, sel: Obj, arg: Option<Obj>)
+    fn selector(name: std.ffi.CStr) -> Obj = "sel_registerName"
+    fn now() -> f64 = "CACurrentMediaTime"
+}
+
+// ------------------------------------------------------------------ numbers
+
+// mulberry32, the page's own generator (rng in drip.js)
+@derive(Copy) priv struct Rng { s: u32 }
+
+@overflow(wrap)
+priv fn Rng.next(mut r: Rng) -> f64 {
+    r.s = r.s + 0x6d2b79f5
+    let t = (r.s ^ (r.s >> 15)) * (r.s | 1)
+    let u = (t + (t ^ (t >> 7)) * (t | 61)) ^ t
+    (u ^ (u >> 14)).to_f64() / 4294967296.0
+}
+
+// AudioParam.exponentialRampToValueAtTime from (t0, v0) to (t1, v1), held at v1 afterwards
+priv fn expo(v0: f64, v1: f64, t0: f64, t1: f64, t: f64) -> f64 {
+    if t >= t1 { v1 } else { v0 * (v1 / v0).pow((t - t0) / (t1 - t0)) }
+}
+
+// the page's gain envelope: up to vol in `attack`, down to vol * k at dur * k (k = 0.45 for a tone, 0.4 for noise), then away to 0.0001 at dur
+priv fn envelope(vol: f64, attack: f64, dur: f64, k: f64, t: f64) -> f64 {
+    if t < attack { expo(0.0001, vol, 0.0, attack, t) } else if t < dur * k { expo(vol, vol * k, attack, dur * k, t) } else { expo(vol * k, 0.0001, dur * k, dur, t) }
+}
+
+// the first frame at or after time t
+priv fn frame_at(t: f64) -> u64 {
+    (t * SR - 1e-9).ceil().to_u64()
+}
+
+// ------------------------------------------------------------------ the page's tone() and noise()
+
+// tone(type, f0, f1, dur, vol, delay, attack), added into `out`; tri: a triangle, else a sine
+priv fn tone(mut out: Vec<f64>, tri: bool, f0: f64, f1: f64, dur: f64, vol: f64, delay: f64, attack: f64) {
+    let end = std.num.min(frame_at(delay + dur + 0.03), out.len())
+    let ph: f64 = 0.0
+    for n in frame_at(delay)..end {
+        let t = std.num.max(n.to_f64() / SR - delay, 0.0)
+        let g = envelope(vol, attack, dur, 0.45, t)
+        let w = if tri { if ph < 0.25 { 4.0 * ph } else if ph < 0.75 { 2.0 - 4.0 * ph } else { 4.0 * ph - 4.0 } } else { (TAU * ph).sin() }
+        out[n] += w * g
+        ph += expo(f0, f1, 0.0, dur, t) / SR
+        ph -= ph.floor()
+    }
+}
+
+// noise(dur, type, f0, f1, q, vol): the noise buffer from `offset` seconds on, through a highpass (q in dB) or a bandpass (plain q)
+// whose frequency ramps from f0 to f1, times a gain envelope; added into `out`
+priv fn noise(mut out: Vec<f64>, src: [f64], offset: f64, dur: f64, highpass: bool, f0: f64, f1: f64, q: f64, vol: f64) {
+    let end = std.num.min(frame_at(dur + 0.03), out.len())
+    let start = (offset * SR).round().to_u64()
+    let x1: f64 = 0.0
+    let x2: f64 = 0.0
+    let y1: f64 = 0.0
+    let y2: f64 = 0.0
+    for n in 0..end {
+        let t = n.to_f64() / SR
+        let w0 = TAU * expo(f0, f1, 0.0, dur, t) / SR
+        let cs = w0.cos()
+        let sn = w0.sin()
+        let x = if start + n < src.len() { src[start + n] } else { 0.0 }
+        let y = if highpass {
+            let ten: f64 = 10.0
+            let al = sn / (2.0 * ten.pow(q / 20.0))
+            ((1.0 + cs) / 2.0 * (x + x2) - (1.0 + cs) * x1 + 2.0 * cs * y1 - (1.0 - al) * y2) / (1.0 + al)
+        } else {
+            let al = sn / (2.0 * q)
+            (al * (x - x2) + 2.0 * cs * y1 - (1.0 - al) * y2) / (1.0 + al)
+        }
+        x2 = x1
+        x1 = x
+        y2 = y1
+        y1 = y
+        out[n] += y * envelope(vol, 0.012, dur, 0.4, t)
+    }
+}
+
+// ------------------------------------------------------------------ the sounds (raw, as the page adds them up before its master gain)
+
+priv fn silence(secs: f64) -> Vec<f64> {
+    Vec.filled(frame_at(secs), 0.0)
+}
+
+priv fn white_noise() -> Vec<f64> {
+    let r = Rng { s: NOISE_SEED }
+    let v: Vec<f64> = Vec.with_capacity(RATE)
+    for _ in 0..RATE { v.push(r.next() * 2.0 - 1.0) }
+    v
+}
+
+priv fn raw_jump() -> Vec<f64> {
+    let o = silence(0.18)
+    tone(mut o, false, 240.0, 560.0, 0.15, 0.2, 0.0, 0.006)
+    tone(mut o, false, 480.0, 1100.0, 0.08, 0.04, 0.0, 0.006)
+    o
+}
+
+priv fn raw_collect(n: u64) -> Vec<f64> {
+    let f = 620.0 * ((PENT[std.num.min(n, 7)]).to_f64() / 12.0).exp2()
+    let o = silence(0.15)
+    tone(mut o, false, f * 0.78, f * 1.32, 0.12, 0.5, 0.0, 0.006)
+    tone(mut o, false, f * 2.6, f * 3.3, 0.05, 0.05, 0.012, 0.006)
+    o
+}
+
+priv fn raw_pop(src: [f64]) -> Vec<f64> {
+    let r = Rng { s: 7 }
+    let o = silence(0.2)
+    tone(mut o, false, 210.0, 50.0, 0.17, 0.95, 0.0, 0.006)
+    tone(mut o, true, 540.0, 170.0, 0.05, 0.2, 0.0, 0.006)
+    noise(mut o, src, r.next() * 0.5, 0.035, true, 2600.0, 2600.0, 0.7, 0.22)
+    o
+}
+
+// variant v of the burst: the page draws its random numbers in this order
+priv fn raw_burst(src: [f64], v: u64) -> Vec<f64> {
+    let r = Rng { s: 11 + v.to_u32() }
+    let o = silence(0.54)
+    noise(mut o, src, r.next() * 0.5, 0.5, false, 2600.0, 380.0, 1.3, 0.6)
+    tone(mut o, false, 580.0, 100.0, 0.4, 0.4, 0.0, 0.006)
+    for i in 0..4 {
+        let a = 420.0 + r.next() * 500.0
+        let b = 900.0 + r.next() * 700.0
+        let d = 0.08 + i.to_f64() * 0.07 + r.next() * 0.04
+        tone(mut o, false, a, b, 0.06, 0.14, d, 0.006)
+    }
+    o
+}
+
+// land at strength k / 3 (k = 0..3); the page's volume is 0.1 + 0.22 s
+priv fn raw_land(k: u64) -> Vec<f64> {
+    let o = silence(0.14)
+    tone(mut o, false, 150.0, 60.0, 0.1, 0.1 + 0.22 * k.to_f64() / 3.0, 0.0, 0.006)
+    o
+}
+
+priv fn raw_slot(i: u64, src: [f64]) -> Vec<f64> {
+    if i == 0 { raw_jump() } else if i < POP { raw_collect(i - COLLECT0) } else if i == POP { raw_pop(src) } else if i < LAND0 { raw_burst(src, i - BURST0) } else { raw_land(i - LAND0) }
+}
+
+// ------------------------------------------------------------------ samples to WAV
+
+// master gain, make-up gain and the soft limit: past KNEE the curve bends towards 1 and stays below it
+priv fn level(x: f64) -> f64 {
+    let a = x.abs()
+    let y = if a <= KNEE { a } else { KNEE + (1.0 - KNEE) * ((a - KNEE) / (1.0 - KNEE)).tanh() }
+    if x < 0.0 { 0.0 - y } else { y }
+}
+
+// 16-bit mono PCM, 48 kHz, in a 44-byte-header WAV
+priv fn wav(raw: Vec<f64>) -> Vec<u8> {
+    let n = raw.len()
+    let b = std.bytes.Bytes.with_capacity(44 + 2 * n)
+    b.push_str("RIFF")
+    b.push_u32_le((36 + 2 * n).to_u32())
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(16)
+    b.push_u16_le(1)
+    b.push_u16_le(1)
+    b.push_u32_le(RATE.to_u32())
+    b.push_u32_le((2 * RATE).to_u32())
+    b.push_u16_le(2)
+    b.push_u16_le(16)
+    b.push_str("data")
+    b.push_u32_le((2 * n).to_u32())
+    for x in raw {
+        let q = std.num.clamp((level(x * MASTER) * 32767.0).round().to_i32(), -32767, 32767)
+        b.push_u16_le(q.to_u16())
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+// the WAV files, in slot order
+priv fn all_wavs() -> Vec<Vec<u8>> {
+    let src = white_noise()
+    let out: Vec<Vec<u8>> = Vec.with_capacity(SLOTS)
+    for i in 0..SLOTS { out.push(wav(raw_slot(i, src.view_of()))) }
+    out
+}
+
+// ------------------------------------------------------------------ players
+
+// players per slot: enough that quick repeats overlap instead of cutting each other off (when all are busy a new sound is dropped:
+// restarting a playing player blocks for 10 to 30 ms)
+priv fn player_count(i: u64) -> u64 {
+    if i == 0 { 5 } else if i <= POP { 4 } else { 3 }
+}
+
+// one AVAudioPlayer. `until`: the media time until which a message to it (play, prepare, stop) may still be on its way or at work: nothing else is
+// sent to it before. Two threads working on one AVAudioPlayer leave it "playing" for ever (our own clock: isPlaying lags a play that was just sent).
+// `primed`: it has been prepared since it last played.
+// `rewind`: it was stopped half way and has to go back to 0 before it plays again.
+priv struct Voice { p: Obj, until: f64, primed: bool, rewind: bool }
+
+priv struct Slot { voices: Vec<Voice>, next: u64, secs: f64 }
+
+// an AVAudioPlayer made from the WAV bytes; .None if the system will not make one (no audio device, bad data)
+priv fn make_player(d: Obj) -> Option<Obj> needs { Audio } {
+    Audio.player_init(Audio.alloc(Audio.c_player()), d, .None)
+}
+
+priv fn make_slot(bytes: Vec<u8>, count: u64, secs: f64, prepare: Obj, level: f32) -> Slot needs { Audio } {
+    let voices: Vec<Voice> = []
+    let d = Audio.data_init(Audio.alloc(Audio.c_data()), bytes.view_of())
+    let now = Audio.now()
+    for _ in 0..count {
+        if make_player(d) is .Some(p) {
+            Audio.set_volume(p, level)
+            Audio.in_background(p, prepare, .None)
+            voices.push(Voice { p: p, until: now + 0.8, primed: true, rewind: false })
+        }
+    }
+    Audio.release(d)
+    Slot { voices: voices, next: 0, secs: secs }
+}
+
+// Left alone, the audio device goes to sleep within a few seconds, and the first sound after that starts 40 ms late (the next ones wait for it too).
+// So a silent player loops while someone plays (zeros, 0.25 s long): see `stay_awake`.
+priv fn make_keepalive(play: Obj) -> Option<Obj> needs { Audio } {
+    let d = Audio.data_init(Audio.alloc(Audio.c_data()), wav(Vec.filled(RATE / 4, 0.0)).view_of())
+    let k = make_player(d)
+    Audio.release(d)
+    if k is .Some(p) {
+        Audio.set_loops(p, 0 - 1)
+        Audio.in_background(p, play, .None)
+    }
+    k
+}
+
+pub struct Sounds {
+    priv slots: Vec<Slot>
+    priv keep: Option<Obj>
+    priv play: Obj
+    priv prepare: Obj
+    priv stop: Obj
+    priv muted: bool
+    priv awake: bool
+    priv bursts: u64
+    priv cursor: u64
+    priv window: f64
+    priv recent: u64
+    priv level: f32
+}
+
+// computes every sound and makes its players (the audio engine starts on another thread, so this takes tens of ms, not a second).
+// Without an audio device, or when a player cannot be made, the Sounds stay silent.
+// `level` is the volume: 1, or 0 for tests that must not be heard.
+pub fn Sounds.new(level: f32) -> Sounds needs { Audio } {
+    let prepare = Audio.selector(c"prepareToPlay")
+    let slots: Vec<Slot> = Vec.with_capacity(SLOTS)
+    let i: u64 = 0
+    for w in all_wavs() {
+        let secs = ((w.len() - 44) / 2).to_f64() / SR
+        slots.push(make_slot(w, player_count(i), secs, prepare, level))
+        i += 1
+    }
+    let play = Audio.selector(c"play")
+    Sounds { slots: slots, keep: make_keepalive(play), play: play, prepare: prepare, stop: Audio.selector(c"stop"), muted: false, awake: true, bursts: 0, cursor: 0, window: 0.0, recent: 0, level: level }
+}
+
+// prepareToPlay on one idle player of slot si that was not prepared since it last played: a prepared player starts at once (0.3 ms), one that
+// is not takes 20 ms. Nothing tells us when a sound has ended, so every fire does it: for its own slot first, then for the next slot that
+// has one (in turn). No timer is needed.
+priv fn Sounds.prime(mut s: Sounds, si: u64, now: f64) -> bool needs { Audio } {
+    // not when that leaves the slot without an idle player: the next fire would be dropped
+    let idle: u64 = 0
+    for v in s.slots[si].voices { if v.until <= now { idle += 1 } }
+    if idle < 2 { return false }
+    for v in mut s.slots[si].voices {
+        if v.until <= now && !v.primed {
+            Audio.in_background(v.p, s.prepare, .None)
+            v.primed = true
+            v.until = now + 0.1
+            return true
+        }
+    }
+    false
+}
+
+priv fn Sounds.reprime(mut s: Sounds, i: u64, now: f64) needs { Audio } {
+    let todo: u64 = 3   // each fire uses up one prepared player: to catch up, it prepares more than one
+    if s.prime(i, now) { todo -= 1 }
+    let n = s.slots.len()
+    for k in 0..n {
+        if todo == 0 { return }
+        let si = (s.cursor + k) % n
+        if s.prime(si, now) {
+            s.cursor = si
+            todo -= 1
+        }
+    }
+}
+
+// starts slot i from the beginning on an idle player (a prepared one if there is one). Returns at once: it only sends messages to threads.
+// A sound is dropped if all its players are busy: restarting a playing player blocks for 10 to 30 ms.
+priv fn Sounds.fire(mut s: Sounds, i: u64) needs { Audio } {
+    if s.muted || i >= s.slots.len() { return }
+    let now = Audio.now()
+    // every message is a thread that waits for the audio engine, a few ms each: a flood of calls would play seconds late. More than 12 sounds
+    // within 0.1 s cannot be told apart anyway.
+    if now > s.window + 0.1 {
+        s.window = now
+        s.recent = 0
+    }
+    if s.recent >= 12 { return }
+    s.recent += 1
+    let n = s.slots[i].voices.len()
+    let first = s.slots[i].next
+    let pick = loop (k: u64 = 0) {
+        if k >= n { break n }
+        let v = s.slots[i].voices[(first + k) % n]
+        if v.until <= now && v.primed { break (first + k) % n }
+        continue(k + 1)
+    }
+    let pick = if pick < n { pick } else {
+        loop (k: u64 = 0) {
+            if k >= n { break n }
+            if s.slots[i].voices[(first + k) % n].until <= now { break (first + k) % n }
+            continue(k + 1)
+        }
+    }
+    if pick >= n { return }
+    Audio.in_background(s.slots[i].voices[pick].p, s.play, .None)
+    s.slots[i].voices[pick].until = now + s.slots[i].secs + 0.06
+    s.slots[i].voices[pick].primed = false
+    s.slots[i].next = (pick + 1) % n
+    if s.recent <= 4 { s.reprime(i, now) }
+}
+
+pub fn Sounds.jump(mut s: Sounds) needs { Audio } {
+    s.fire(0)
+}
+
+// n: the streak, 0..7 (more is the same as 7)
+pub fn Sounds.collect(mut s: Sounds, n: u64) needs { Audio } {
+    s.fire(COLLECT0 + std.num.min(n, 7))
+}
+
+pub fn Sounds.pop(mut s: Sounds) needs { Audio } {
+    s.fire(POP)
+}
+
+// one of three variants, in turn
+pub fn Sounds.burst(mut s: Sounds) needs { Audio } {
+    s.fire(BURST0 + s.bursts % BURSTS)
+    s.bursts += 1
+}
+
+// strength 0..1, baked at 0, 1/3, 2/3 and 1 (the page's volume is 0.1 + 0.22 s); the nearest one plays
+pub fn Sounds.land(mut s: Sounds, st: f64) needs { Audio } {
+    s.fire(LAND0 + (std.f64.clamp(st, 0.0, 1.0) * 3.0).round().to_u64())
+}
+
+// Whether the audio device is kept awake (see `make_keepalive`). An awake device also keeps the Mac from going to sleep: only while someone plays.
+pub fn Sounds.stay_awake(mut s: Sounds, on: bool) needs { Audio } {
+    let on = on && !s.muted
+    if on == s.awake { return }
+    s.awake = on
+    if s.keep is .Some(k) { Audio.in_background(k, if on { s.play } else { s.stop }, .None) }
+}
+
+// muted: nothing plays, and what plays stops. A sound that was started a moment ago may not have reached its player yet: it starts at
+// volume 0 (and its player gets its volume back, and its start, when sound is turned on again).
+pub fn Sounds.set_muted(mut s: Sounds, m: bool) needs { Audio } {
+    if m == s.muted { return }
+    s.muted = m
+    let now = Audio.now()
+    let stop = s.stop
+    let level = s.level
+    for sl in mut s.slots {
+        for v in mut sl.voices {
+            if m && v.until > now && !v.primed {   // a sound is playing (or on its way) on it
+                Audio.set_volume(v.p, 0.0)
+                Audio.in_background(v.p, stop, .None)
+                v.until = now + 0.1
+                v.primed = false
+                v.rewind = true
+            } else if !m && v.rewind {
+                Audio.set_time(v.p, 0.0)
+                Audio.set_volume(v.p, level)
+                v.rewind = false
+            }
+        }
+    }
+}

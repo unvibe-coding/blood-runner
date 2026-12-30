@@ -174,7 +174,7 @@ pub fn Stats.new() -> Stats {
 }
 
 // The loop of a window run. `au` is the player of --bench and --selftest (it looks at the game before each frame); `st` collects the bench numbers.
-pub fn run_window(mut g: Game, app: Id, win: Id, mut au: Auto, mut st: Stats) needs { Mac, std.sys.Stdio } {
+pub fn run_window(mut g: Game, mut snd: sound.Sounds, app: Id, win: Id, mut au: Auto, mut st: Stats) needs { Mac, bloodrunner.sound.Audio, std.sys.Stdio } {
     let fps = Mac.screen_fps(Mac.main_screen(Mac.k_screen())).to_f64()
     let interval = 1.0 / (if fps >= 30.0 { fps } else { 60.0 })
     let t0 = Mac.now()
@@ -193,7 +193,10 @@ pub fn run_window(mut g: Game, app: Id, win: Id, mut au: Auto, mut st: Stats) ne
         }
         let on = if au.kind == 0 { showing(win) } else { showing_test(win) }
         if !on {
-            if active { g.pause() }
+            if active {
+                g.pause()
+                snd.stay_awake(false)
+            }
             st.hidden += 1
             active = false
             last = now
@@ -210,6 +213,7 @@ pub fn run_window(mut g: Game, app: Id, win: Id, mut au: Auto, mut st: Stats) ne
             g.clock = now - t0
             au.tick(mut g, win, app, g.clock)
             g.frame(if dt < 0.1 { dt } else { 0.1 })
+            g.play(mut snd)
             let spent = Mac.now() - now
             if au.kind == BENCH {
                 if st.frames > 0 {
@@ -231,7 +235,7 @@ pub fn run_window(mut g: Game, app: Id, win: Id, mut au: Auto, mut st: Stats) ne
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
-    provide { Mac, std.Unsafe } {
+    provide { Mac, bloodrunner.sound.Audio, std.Unsafe } {
         let a = std.os.args()
         let pool = Mac.pool_push()
         let at: i64 = -1

@@ -38,11 +38,16 @@ Blood ran about 75 times faster than Python, 1.2 times slower than Rust and 1.5 
 
 Blood Runner is in `game/`; `./play.sh` prints the address for a phone in the same Wi-Fi. Every rule is Blood (run "with 2", then tuned for play); drawing, sound and buttons are JavaScript. 51 checks pass on the `.wasm` file the page loads. In one, a bot plays 1,000 levels up to full speed and always finds a way (it may take moves back, so this shows no gap is impossible, not that the game is easy). 15 scenarios pass in the engines of Safari and Chrome. An agent that played it cold found the first deaths unfair; two Fable reviews then found three mistakes in the rules. All are fixed. `gameplay.mp4` is a planned run on the real page, 4% slower than real time.
 
+## The Mac version
+
+`mac/build.sh` makes `mac/build/Blood Runner.app` (1.4 MB; the program itself is 0.5 MB). Here everything is Blood: about 5,200 lines, with the same rules file as the web version. The drawing, sound, window and keys call macOS directly, with no JavaScript, Swift or C of ours. Two Sonnet agents wrote it in about an hour and a half, side by side; the drawing matches the web version picture by picture. It runs at the screen's 120 frames a second with about 2 ms of work per frame, in steady memory. Signed for this Mac only.
+
 ## Not finished, or not known
 
 - **Not tried on a real phone** or in Instagram's browser. Sounds were measured, not heard.
 - **The mascot is Blood's, redrawn.** The code is MIT, but I found no terms for the mascot. Ask or credit its makers before posting.
 - **The Santa hat** dates in January. `HAT = false` in `game/drip.js` takes it off.
+- **Mac version:** tried on this Mac only. When many sounds overlap, some start about 10 to 30 ms late.
 - Difficulty was set with simulated players (a first try lasts about 20 seconds), not people.
 
 ## Where to put it
