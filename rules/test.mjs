@@ -276,6 +276,9 @@ test('1,000 seeds: a bot that may take moves back always finds a way, up to full
 test('running on without a jump never crosses a gap to a pillar of the same height or higher', g => {
   for (const top of [0, 10, 20]) for (let gap = 30; gap <= 140; gap += 10) { scene(g, [{ x0: -300, x1: 100 }, { x0: 100 + gap, x1: 900, top }]); run(g, 400); ok(g.S[1] === 2 && g.S[11] === 1, `crossed ${gap} wide, ${top} up`); }
 });
+test('running off an edge onto a lower pillar lands on it', g => {
+  for (const drop of [30, 60, 90]) for (let s = 0; s < 8; s++) { scene(g, [{ x0: -300, x1: 100 + s / 3 }, { x0: 131 + s / 3, x1: 900, top: -drop }]); let n = 0; do g.step(0); while (g.S[1] === 1 && !(g.S[10] & EV.land) && n++ < 300); ok(g.S[5] === 1 && g.S[3] === -drop, `${drop} lower: y ${g.S[3]}`); }
+});
 test('distance and score never go down (300 seeds, random presses)', g => {
   let r = 9; for (let s = 0; s < 300; s++) { g.init(s, 0); let d = 0, sc = 0, h = 0; for (let i = 0; i < 4000 && g.S[1] === 1; i++) { if (i % 9 === 0) { r = (r * 48271) % 2147483647; h = r % 3 ? 0 : 1; } g.step(h); ok(g.S[7] >= d && g.S[9] >= sc, `seed ${s}, step ${i}`); d = g.S[7]; sc = g.S[9]; } }
 });

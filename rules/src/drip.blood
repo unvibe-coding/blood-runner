@@ -249,6 +249,7 @@ pub fn drip_step(mut state: [f64], held: u32) {
         }
         let vy: f64 = fmax(state[4] - g * DT, 0.0 - MAX_FALL)
         state[4] = vy
+        let y0: f64 = state[3]
         state[3] += vy * DT
         if vy <= 0.0 {
             let best: f64 = 0.0 - 1000000.0
@@ -256,7 +257,7 @@ pub fn drip_step(mut state: [f64], held: u32) {
             for i in 0..NP {
                 let p: u64 = 32 + 8 * i
                 let top: f64 = state[p + 2]
-                if state[2] + FOOT > state[p] && state[2] - FOOT < state[p + 1] && top - (if state[17] == 1.0 { 0.0 } else { STEP_UP }) <= state[3] && state[3] <= top && top > best {
+                if state[2] + FOOT > state[p] && state[2] - FOOT < state[p + 1] && (if state[17] == 1.0 { top <= y0 } else { top - STEP_UP <= state[3] }) && state[3] <= top && top > best {
                     best = top
                     found = true
                 }
