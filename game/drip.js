@@ -13,6 +13,9 @@ let RM = mq.matches;
 mq.addEventListener?.('change', () => (RM = mq.matches));
 const rng = s => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 if (!CanvasRenderingContext2D.prototype.roundRect) CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); this.moveTo(x + r, y); this.arcTo(x + w, y, x + w, y + h, r); this.arcTo(x + w, y + h, x, y + h, r); this.arcTo(x, y + h, x, y, r); this.arcTo(x, y, x + w, y, r); this.closePath(); }; // iOS before 16
+const free = c => { if (c) c.width = c.height = 0; }; // a replaced canvas must give its memory back at once (iOS counts it until the garbage collector runs)
+const NOCTX = new Proxy(function () {}, { get: (t, k) => (typeof k === 'symbol' ? undefined : NOCTX), apply: () => NOCTX }); // a context that does nothing: for a canvas the browser gives none (out of canvas memory)
+const ctx2 = c => c.getContext('2d') || NOCTX;
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); return c; };
 
 // ---------------------------------------------------------------- sound
@@ -58,7 +61,7 @@ const sfx = {
 
 // ---------------------------------------------------------------- the module
 async function loadWasm() {
-  const bytes = await (await fetch(new URL('drip.wasm', import.meta.url))).arrayBuffer();
+  const bytes = await (((await window.dripWasm) || (await fetch(new URL('drip.wasm', import.meta.url)))).arrayBuffer());
   const e = (await WebAssembly.instantiate(bytes, {})).instance.exports;
   e.__wasm_call_ctors?.();
   const ptr = e.blood_alloc(320 * 8, 16) >>> 0;
@@ -80,7 +83,7 @@ let gapG = null, edgeLG = null, sideG = null, spr = null, layers = null, moon = 
 
 // ---- sprites (drawn once per size change, in world units)
 function sprite(w, h, ox, oy, d, draw) {
-  const c = mk(w * d, h * d), x = c.getContext('2d'); x.scale(d, d); x.translate(ox, oy); draw(x);
+  const c = mk(w * d, h * d), x = ctx2(c); x.scale(d, d); x.translate(ox, oy); draw(x);
   return { c, ox, oy, w: c.width / d, h: c.height / d };
 }
 const put = (x, s, px, py, a = 1) => { if (a !== 1) x.globalAlpha = a; x.drawImage(s.c, px - s.ox, py - s.oy, s.w, s.h); if (a !== 1) x.globalAlpha = 1; };
@@ -144,11 +147,16 @@ function goo(W, H, d, w, st, rl, rr, ext) { // the melted, tinted cap as a canva
   for (let k = 0; k < 3; k++) box(sA, sB, W, H, r);
   const px = new Uint8ClampedArray(sI.buffer, 0, 4 * n), im = new ImageData(px, W, H); // alpha = 22 a - 9 (the colour is replaced below)
   for (let i = 0; i < n; i++) { const v = 22 * sA[i] - 9; px[4 * i + 3] = v <= 0 ? 0 : v >= 1 ? 255 : (v * 255) | 0; }
-  const c = mk(W, H), x = c.getContext('2d'); x.putImageData(im, 0, 0);
-  const q = 8, tint = mk(W / q, H / q), t = tint.getContext('2d'); // the picture's per-shape gradient, softened by drawing it small
-  t.fillStyle = '#d0142f'; t.fillRect(0, 0, tint.width, tint.height); t.setTransform(d / q, 0, 0, d / q, CM * d / q, CM * d / q);
-  shapes(t, (y0, y1) => { const gr = t.createLinearGradient(0, y0, 0, y1); gr.addColorStop(0, WET0); gr.addColorStop(1, WET1); return gr; }, w, st, rl, rr, ext);
-  x.globalCompositeOperation = 'source-in'; x.drawImage(tint, 0, 0, W, H); x.globalCompositeOperation = 'source-over';
+  const c = mk(W, H), x = ctx2(c); if (x === NOCTX) { free(c); return null; } // no context (the browser is out of canvas memory): no cap
+  x.putImageData(im, 0, 0);
+  const q = 8, tint = mk(W / q, H / q), t = ctx2(tint); // the picture's per-shape gradient, softened by drawing it small
+  x.globalCompositeOperation = 'source-in';
+  if (t !== NOCTX) {
+    t.fillStyle = '#d0142f'; t.fillRect(0, 0, tint.width, tint.height); t.setTransform(d / q, 0, 0, d / q, CM * d / q, CM * d / q);
+    shapes(t, (y0, y1) => { const gr = t.createLinearGradient(0, y0, 0, y1); gr.addColorStop(0, WET0); gr.addColorStop(1, WET1); return gr; }, w, st, rl, rr, ext);
+    x.drawImage(tint, 0, 0, W, H);
+  } else { x.fillStyle = '#e8263c'; x.fillRect(0, 0, W, H); }
+  x.globalCompositeOperation = 'source-over'; free(tint);
   return c;
 }
 function stems(rnd, from, to) { const o = []; for (let x = from; x < to; x += 11.3 + rnd() * 15.3) o.push({ x, l: 6.7 + rnd() * 40, r: 3.7 + rnd() * 4.3, g: rnd() < 0.17 }); return o; } // 34..80 px apart, 20..140 long, r 11..24 (picture px / 3)
@@ -161,28 +169,29 @@ function shapes(x, fill, w, st, rl, rr, ext) { // the band (a stretch of it may 
     x.fillStyle = fill(cy - m.r, cy + m.r); x.beginPath(); x.arc(m.x, cy, m.r, 0, TAU); x.fill();
   }
 }
-function highlight(c, d, x0, x1) { const x = c.getContext('2d'); x.setTransform(d, 0, 0, d, CM * d, CM * d); x.strokeStyle = 'rgba(255,157,138,.85)'; x.lineWidth = 2.2; x.lineCap = 'round'; x.beginPath(); x.moveTo(x0, 5); x.lineTo(x1, 5); x.stroke(); }
+function highlight(c, d, x0, x1) { const x = c && ctx2(c); if (!x) return; x.setTransform(d, 0, 0, d, CM * d, CM * d); x.strokeStyle = 'rgba(255,157,138,.85)'; x.lineWidth = 2.2; x.lineCap = 'round'; x.beginPath(); x.moveTo(x0, 5); x.lineTo(x1, 5); x.stroke(); }
 const caps = Array.from({ length: 12 }, () => ({ c: null, drips: [], w: 0, gen: -1, d: 1 }));
 const capD2 = d => Math.min(d, 2.6), capD = () => capD2(spr.capD); // the melting runs at most at 2.6 pixels per unit: it is the costly part
 function buildCap(i, rw) {
   const rnd = rng((i * 7919 + rw * 104729) | 0), d = capD(), st = stems(rnd, 13.3, rw - 10), bot = Math.max(CT, ...st.map(stemBottom));
   const c = goo(Math.ceil((rw + 2 * CM) * d), Math.ceil((bot + 2 * CM) * d), d, rw, st, true, true, 0);
   highlight(c, d, CR + 1, rw - CR - 1);
-  const k = caps[i]; k.c = c; k.w = rw; k.gen = gen; k.d = d; k.drips = st.map(m => ({ cx: m.x, tip: stemBottom(m), rb: m.r, g: m.g }));
+  const k = caps[i]; free(k.c); k.c = c; k.w = rw; k.gen = gen; k.d = d; k.drips = c ? st.map(m => ({ cx: m.x, tip: stemBottom(m), rb: m.r, g: m.g })) : []; // c is null if the browser gave no canvas: the plain band is drawn
 }
 const capReady = (i, rw) => caps[i].gen === gen && caps[i].w === rw;
 // the start pillar grows while waiting: pieces fixed to the world (stems stay clear of their edges, so any two fit), plus an end piece
 const PW = 80, PAD = 4, EW = 72, NV = 12, SH = 76, GUARD = 12, SM = 13; // piece width, margin, end piece width, variants, strip height, guard for the blur, stems' distance to a piece edge
 function buildPieces(spd) {
-  const d = capD2(spd), rnd = rng(4242), cell = PW + 2 * PAD, strip = mk(cell * NV * d, (SH + 2 * CM) * d), sx = strip.getContext('2d'), wk = PW + 2 * GUARD;
+  const d = capD2(spd), rnd = rng(4242), cell = PW + 2 * PAD, strip = mk(cell * NV * d, (SH + 2 * CM) * d), sx = ctx2(strip), wk = PW + 2 * GUARD;
+  if (sx === NOCTX) { free(strip); return null; }
   for (let i = 0; i < NV; i++) { // variant 0 stays flat: it fills the last stretch before the end piece
     const st = i ? stems(rnd, GUARD + SM, GUARD + PW - SM) : [], c = goo(Math.ceil((wk + 2 * CM) * d), Math.ceil((SH + 2 * CM) * d), d, wk, st, false, false, 60);
-    highlight(c, d, -60, wk + 60);
-    sx.drawImage(c, (GUARD - PAD + CM) * d, 0, cell * d, c.height, i * cell * d, 0, cell * d, c.height);
+    if (!c) continue; highlight(c, d, -60, wk + 60);
+    sx.drawImage(c, (GUARD - PAD + CM) * d, 0, cell * d, c.height, i * cell * d, 0, cell * d, c.height); free(c);
   }
   const st = stems(rnd, GUARD + SM, GUARD + EW - CR - 6), w = GUARD + EW, c = goo(Math.ceil((w + 2 * CM) * d), Math.ceil((SH + 2 * CM) * d), d, w, st, false, true, 60);
-  highlight(c, d, -60, w - CR - 1);
-  const end = mk((EW + 2 * CM) * d, c.height); end.getContext('2d').drawImage(c, (GUARD - CM + CM) * d, 0, end.width, c.height, 0, 0, end.width, c.height);
+  if (!c) { free(strip); return null; } highlight(c, d, -60, w - CR - 1);
+  const end = mk((EW + 2 * CM) * d, c.height); ctx2(end).drawImage(c, (GUARD - CM + CM) * d, 0, end.width, c.height, 0, 0, end.width, c.height); free(c);
   return { strip, end, cell, d };
 }
 
@@ -191,7 +200,7 @@ const PG = 1300, WP = 2100; // the picture's ground line, and the tile width, in
 function buildLayers() {
   const { W, H, dpr, ps0, baseY } = V, d = dpr * ps0 * 0.7, bottom = PG + (H - baseY) / (ps0 * 0.8) + 60, ext = 6 / d;
   const mkL = (top, f, draw, h = bottom - top) => {
-    const c = mk((WP + ext) * d, h * d), x = c.getContext('2d'); x.setTransform(d, 0, 0, d, 0, -top * d); draw(x, 0); draw(x, WP);
+    const c = mk((WP + ext) * d, h * d), x = ctx2(c); x.setTransform(d, 0, 0, d, 0, -top * d); draw(x, 0); draw(x, WP);
     return { c, d, top, f };
   };
   const arches = (seed, y, w, col, alpha) => {
@@ -217,16 +226,23 @@ function buildLayers() {
   };
 }
 
+function freeGfx() { // everything layout() is about to build again
+  free(skyG); if (spr) { for (const k of ['drop', 'token', 'glow', 'shadow', 'flash', 'plus']) free(spr[k]?.c); free(spr.pieces?.strip); free(spr.pieces?.end); }
+  if (layers) for (const L of [...layers, ...layers.motes]) free(L.c);
+  if (moon) { free(moon.halo.c); free(moon.disc.c); }
+  for (const k of caps) { free(k.c); k.c = null; k.gen = -1; }
+}
 function layout() {
+  freeGfx();
   const st = document.documentElement.style, rect = cv.parentNode.getBoundingClientRect();
   V.W = Math.max(1, rect.width); V.H = Math.max(1, rect.height); V.dpr = Math.min(window.devicePixelRatio || 1, 2);
   cv.width = Math.round(V.W * V.dpr); cv.height = Math.round(V.H * V.dpr);
   const land = V.W > V.H;
-  V.px = V.W * (land ? 0.22 : 0.27); V.baseY = V.H * (land ? 0.78 : 0.68);
+  V.px = V.W * (land ? 0.22 : 0.27); V.baseY = V.H * (land ? 0.56 : 0.68); // landscape: the ground higher up, so there is black below the drips for the hint and the home indicator
   V.scale0 = Math.min(V.W / 360, V.H / 400); V.ps0 = V.scale0 / 3;
   const fs = clamp(Math.min(V.W * 0.139, V.H * 0.095), 28, 84);
   st.setProperty('--fs', fs + 'px'); st.setProperty('--gy', V.baseY + 'px'); st.setProperty('--hy', (land ? V.H * 0.165 : 62 * V.scale0 + 16) + 'px');
-  skyG = mk((V.W + 24) * V.dpr, (V.H + 24) * V.dpr); { const x = skyG.getContext('2d'), q = x.createLinearGradient(0, 12 * V.dpr, 0, (V.H + 12) * V.dpr); // the sky is painted once, then blitted
+  skyG = mk((V.W + 24) * V.dpr, (V.H + 24) * V.dpr); { const x = ctx2(skyG); skyG.ok = x !== NOCTX; const q = x.createLinearGradient(0, 12 * V.dpr, 0, (V.H + 12) * V.dpr); // the sky is painted once, then blitted
     for (const [o, c] of [[0, '#1b0410'], [0.34, '#5a0a22'], [0.56, '#c4213a'], [0.72, '#ff6a4d'], [1, '#ff6a4d']]) q.addColorStop(o, c); x.fillStyle = q; x.fillRect(0, 0, skyG.width, skyG.height); }
   bodyG = g.createLinearGradient(0, 0, 0, 640 / 3 * 1.0); bodyG.addColorStop(0, '#3a0716'); bodyG.addColorStop(0.5, '#170309'); bodyG.addColorStop(1, '#0c0206'); // the picture's slab: nearly black
   bleedG = g.createLinearGradient(0, 0, 0, 34); bleedG.addColorStop(0, 'rgba(196,16,44,.2)'); bleedG.addColorStop(1, 'rgba(196,16,44,0)');
@@ -257,7 +273,7 @@ function spawn(kind, x, y, vx, vy, life, size, col = 0, grav = 900, cl = 0, vr =
   const i = np++; FX.kind[i] = kind; FX.x[i] = x; FX.y[i] = y; FX.vx[i] = vx; FX.vy[i] = vy; FX.life[i] = FX.max[i] = life; FX.size[i] = size; FX.col[i] = col; FX.grav[i] = grav; FX.cl[i] = cl; FX.rot[i] = Math.random() * TAU; FX.vr[i] = vr;
 }
 const STEP_UP = 24, ARM_L = 12.6; // the rules' step height; the arms' length
-let yo = 0, yoP = 0, MLIM = 99; // drawn height offset while he scrambles up a ledge (this step, the step before); distance to a wall on the right
+let kind = false, yo = 0, yoP = 0, MLIM = 99; // kind: he jumped or bounced since his last landing, so a ledge up to STEP_UP higher still helps him (after running off an edge it does not); drawn height offset while he scrambles up a ledge (this step, the step before); distance to a wall on the right
 const few = n => (RM ? Math.max(1, Math.round(n * 0.3)) : n);
 const rnd = (a, b) => a + Math.random() * (b - a);
 let S = null, prev = new Float64Array(320), shake = 0, anim = 0;
@@ -305,7 +321,7 @@ function drawFx(x, front) {
 const WALL = { on: false, has: false, x: 0, y0: 0, y1: 0 };
 function wallCheck(dt) {
   let hit = -1;
-  if (phase !== 'dead' && S[1] === 1) for (let i = 0; i < 12; i++) { const p = 32 + 8 * i; if (Math.abs(S[2] - (S[p] - 14)) < 0.01 && S[3] < S[p + 2] - STEP_UP) { hit = p; break; } }
+  if (phase !== 'dead' && S[1] === 1) for (let i = 0; i < 12; i++) { const p = 32 + 8 * i; if (S[5] === 0 && Math.abs(S[2] - (S[p] - 14)) < 0.01 && S[2] - prev[2] < S[6] * STEP - 1e-6 && S[3] < S[p + 2]) { hit = p; break; } } // in the air, pinned at x0 - 14, x did not advance, below the top
   if (hit >= 0) {
     const low = S[3] + 24;
     if (!WALL.on) {
@@ -494,7 +510,7 @@ function render(alpha, dt) {
   const camY = V.camY, px = V.px, baseY = V.baseY;
   const shx = shake > 0.05 ? (Math.random() - 0.5) * 2 * shake : 0, shy = shake > 0.05 ? (Math.random() - 0.5) * 2 * shake : 0;
   g.setTransform(dpr, 0, 0, dpr, shx * dpr, shy * dpr);
-  g.drawImage(skyG, -12, -12, W + 24, H + 24);
+  if (skyG.ok) g.drawImage(skyG, -12, -12, W + 24, H + 24); else { g.fillStyle = '#5a0a22'; g.fillRect(0, 0, W, H); } // (no sky canvas: a flat colour, so the frame is still cleared)
   // moon with halo: almost still
   const mxp = W * 0.648 - ix * 0.0006 * sc, myp = baseY - 500 * ps + camY * sc * 0.01;
   g.drawImage(moon.halo.c, mxp - 620 * ps, myp - 620 * ps, 1240 * ps, 1240 * ps);
@@ -514,7 +530,8 @@ function render(alpha, dt) {
   for (let i = 0; i < 12; i++) { // the visible pillars, left to right (the order of the records means nothing)
     const p = 32 + 8 * i, x0 = li(prev[p], S[p], alpha), x1 = li(prev[p + 1], S[p + 1], alpha);
     if (x1 - x0 < 1) continue;
-    if (x0 > ix - 20 && iy < S[p + 2] - STEP_UP + 2) { const w = clamp((S[p + 2] - STEP_UP + 2 - iy) / 8, 0, 1); MLIM = Math.min(MLIM, x0 - ix + (1 - w) * 80); }
+    const lim = S[p + 2] - (kind ? STEP_UP - 2 : 0); // below this he would hit the side (after running off an edge: below the top itself)
+    if (x0 > ix - 20 && iy < lim) { const w = clamp((lim - iy) / (kind ? 8 : 2), 0, 1); MLIM = Math.min(MLIM, x0 - ix + (1 - w) * 80); }
     if (x1 < vl || x0 > vr) continue;
     let k = n++; while (k > 0 && PX0[k - 1] > x0) { PX0[k] = PX0[k - 1]; PX1[k] = PX1[k - 1]; PT[k] = PT[k - 1]; k--; } PX0[k] = x0; PX1[k] = x1; PT[k] = S[p + 2];
   }
@@ -536,7 +553,7 @@ function render(alpha, dt) {
     if (x1 - x0 > 900) drawStartCap(x0, x1, top, vl, vr);
     else {
       const k = caps[i], rw = Math.round(x1 - x0);
-      if (capReady(i, rw)) { g.drawImage(k.c, x0 - CM, -top - CM, k.c.width / k.d, k.c.height / k.d); for (const q of GR) if (q.i === i && Math.abs(q.w - (x1 - x0)) < 1.5) drawGrow(q, x0, top); }
+      if (capReady(i, rw) && k.c) { g.drawImage(k.c, x0 - CM, -top - CM, k.c.width / k.d, k.c.height / k.d); for (const q of GR) if (q.i === i && Math.abs(q.w - (x1 - x0)) < 1.5) drawGrow(q, x0, top); }
       else { g.fillStyle = '#e8263c'; g.beginPath(); g.roundRect(x0, -top, x1 - x0, CT, CR); g.fill(); } // not built yet (a frame or two after a restart)
     }
   }
@@ -545,6 +562,11 @@ function render(alpha, dt) {
     const xw = WALL.x + 2.6, a = -Math.min(WALL.y0, S[p + 2] - 4), b = -WALL.y1;
     g.fillStyle = '#e0102f'; g.beginPath(); limb(g, xw, a, 3.9, xw, Math.max(b, a + 0.1), 2.5); g.fill();
     g.fillStyle = 'rgba(255,150,140,.5)'; g.fillRect(xw - 2, a + 1, 1.1, Math.max(0, b - a - 4));
+  }
+  if (hintOn) { // the hint sits on the black below the drips of the ground he stands on, wherever the camera has put that
+    if (under === under) lastUnder = under;
+    const ty = baseY + (camY - lastUnder + 70) * sc; hintY = hintY ? hintY + (ty - hintY) * (1 - Math.exp(-dt * 8)) : ty;
+    if (Math.abs(hintY - hintSet) > 0.4) { hintSet = hintY; el.hint.style.setProperty('--hty', hintY.toFixed(1) + 'px'); }
   }
   // items, bugs
   const ia = phase === 'dead' ? clamp(1 - (performance.now() - deadAt) / 280, 0, 1) : 1; // behind the end screen there are no items to shine through
@@ -574,7 +596,8 @@ function render(alpha, dt) {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 function drawStartCap(x0, x1, top, vl, vr) { // pieces fixed to the world, then an end piece
-  const P = spr.pieces, d = P.d, y = -top - CM, hh = P.strip.height / d, e = x1 - EW;
+  const P = spr.pieces; if (!P) { g.fillStyle = '#e8263c'; g.beginPath(); g.roundRect(Math.max(x0, vl - 20), -top, Math.min(x1, vr + 20) - Math.max(x0, vl - 20), CT, CR); g.fill(); return; }
+  const d = P.d, y = -top - CM, hh = P.strip.height / d, e = x1 - EW;
   const from = Math.max(x0, vl - PW), k0 = Math.floor(from / PW), k1 = Math.floor(e / PW);
   for (let k = k0; k < k1; k++) {
     const id = (((k * 2654435761) >>> 0) >>> 13) % NV, sx = (id * P.cell + PAD - 0.3) * d;
@@ -591,11 +614,11 @@ const ptrs = new Set(), keys = new Set();
 const isHeld = () => ptrs.size + keys.size > 0;
 
 function resetFx() {
-  np = 0; tc = 0; th = 0; GR.length = 0; WALL.on = WALL.has = false; hatObj.on = false; for (const b of BF) b.on = false; tLen = 20; yo = yoP = 0; MLIM = 99;
+  np = 0; tc = 0; th = 0; GR.length = 0; WALL.on = WALL.has = false; hatObj.on = false; for (const b of BF) b.on = false; tLen = 20; yo = yoP = 0; MLIM = 99; kind = false;
   Object.assign(mas, { sq: 0, sqv: 0, hx: 0, hy: 0, hvx: 0, hvy: 0, happy: 0, aN: 0.3, aF: -0.3, lean: 0.06, wl: 0, lf: 0 }); shake = 0; V.camY = 0; V.vw = 360; streak = 0;
 }
-let h2on = false;
-function setHint(t) { h2on = t === HOLD; if (t) el.hintText.textContent = t; el.hint.classList.toggle('off', !t); }
+let h2on = false, hintOn = true, hintY = 0, hintSet = -9, lastUnder = 0;
+function setHint(t) { h2on = t === HOLD; hintOn = !!t; if (t) hintY = 0; if (t) el.hintText.textContent = t; el.hint.classList.toggle('off', !t); }
 function setScore(n) { if (n !== lastScore) { lastScore = n; el.score.textContent = fmt(n); } }
 function showBest() { el.best.textContent = best > 0 ? 'best ' + fmt(best) : ''; }
 function start(seed, wait) {
@@ -625,6 +648,7 @@ function die() {
 }
 function onEvents(ev) {
   const x = S[2], y = S[3];
+  if (S[5] === 1) kind = false; if (ev & 9) kind = true;
   if (ev & 1) { sfx.jump(); if (!RM || Math.random() < 0.5) for (let i = 0; i < few(4); i++) spawn(D_DROP, x + rnd(-8, 8), y + 2, rnd(-60, 60), rnd(40, 110), rnd(0.35, 0.55), rnd(1.1, 2.1), 0, 800, 1); mas.sq = -0.1; mas.sqv = 0; }
   if (ev & 2) {
     const fs = -prev[4], st = clamp((fs - 150) / 600, 0, 1);
@@ -658,7 +682,7 @@ function onEvents(ev) {
   if (ev & 16) die();
 }
 const LIFT_KEEP = Math.exp(-STEP / 0.03); // the lift is gone after about 90 ms
-const HOLD = 'hold to jump higher', h2 = { shown: false, at: 0, held: 0 };
+const HOLD = 'hold to jump higher', h2 = { shown: false, at: 0, held: 0, learned: false }; // learned: he has held a jump (kept in memory only)
 function runSteps(dt) {
   acc += Math.min(dt, 0.1);
   while (acc >= STEP && phase !== 'dead') {
@@ -667,7 +691,7 @@ function runSteps(dt) {
     wasm.step(h);
     yo *= LIFT_KEEP; const dy = S[3] - prev[3]; if (S[5] === 1 && S[1] === 1 && dy > 1) yo = Math.max(-STEP_UP - 8, yo - dy); // the rules lift him onto a low ledge in one step: draw him climbing it
     if (S[1] === 1 && phase === 'wait') { phase = 'run'; setHint(''); }
-    if (phase === 'run' && (S[10] & 1) && !h2.shown && !store.get('drip.held') && best < 150) { h2.shown = true; h2.at = performance.now(); setHint(HOLD); } // after the first jump: the second hint
+    if (phase === 'run' && (S[10] & 1) && !h2.shown && !h2.learned && best < 150) { h2.shown = true; h2.at = performance.now(); setHint(HOLD); } // after the first jump: the second hint
     trailPush(S[2], S[3] + yo);
     onEvents(S[10]);
     acc -= STEP;
@@ -684,7 +708,7 @@ function frame(now) {
   // run effects that need frame time
   const ix = li(prev[2], S[2], alpha), iy = li(prev[3], S[3], alpha);
   mas.lf = clamp(-li(yoP, yo, alpha) / 9, 0, 1);
-  if (h2on) { const n = performance.now(); if (isHeld() && n - h2.held >= 200) { store.set('drip.held', '1'); setHint(''); } else if (n - h2.at > 6000) setHint(''); } // he has held a jump: he knows now
+  if (h2on) { const n = performance.now(); if (isHeld() && n - h2.held >= 200) { h2.learned = true; setHint(''); } else if (n - h2.at > 6000) setHint(''); } // he has held a jump: he knows now
   updateMascot(dt, S); updateFx(dt, ix, iy); updateBugFall(dt);
   if (shake > 0) shake *= Math.exp(-dt * 11);
   if (phase !== 'dead' && S[5] === 1 && S[1] !== 2 && Math.abs(S[2] - lastRunX) > (RM ? 40 : 13)) { // splashes and dots left on the cap
@@ -757,7 +781,7 @@ function bindInput() {
   document.addEventListener('selectstart', e => e.preventDefault());
   document.addEventListener('gesturestart', e => e.preventDefault());
   window.addEventListener('keydown', e => {
-    if (inBtn(e) || (e.code !== 'Space' && e.code !== 'ArrowUp')) return;
+    if ((e.code !== 'Space' && e.code !== 'ArrowUp') || (inBtn(e) && e.code === 'Space')) return;
     e.preventDefault(); if (e.repeat) return; keys.add(e.code); onPress();
   });
   window.addEventListener('keyup', e => { if (keys.delete(e.code)) onRelease(); });
@@ -794,6 +818,6 @@ async function boot() {
   new ResizeObserver(resize).observe(cv.parentNode); window.addEventListener('resize', resize); window.addEventListener('orientationchange', resize);
   document.fonts?.load?.('800 40px Geist'); document.fonts?.load?.('500 16px Geist');
   hatG = g.createLinearGradient(-12, 0, 12, -14); hatG.addColorStop(0, '#d8162f'); hatG.addColorStop(1, '#8a0420');
-  requestAnimationFrame(frame);
+  document.body.classList.remove('booting'); requestAnimationFrame(frame);
 }
 boot();
