@@ -1,6 +1,6 @@
 // How long do simulated people last?  node tools/difficulty.mjs game/drip.wasm
 // A player aims for the right moment but misses it by a random amount (ms), and sometimes notices a danger too late.
-import { makeWasm, pillars } from '../experiment/starter/test.mjs';
+import { makeWasm, pillars } from '../rules/test.mjs';
 const g = makeWasm(process.argv[2])(), H = 560 * 560 / 2400; let seed = 1; const R = () => ((seed = (seed * 48271) % 2147483647) / 2147483647), N = () => Math.sqrt(-2 * Math.log(R())) * Math.cos(6.2832 * R());
 function play(s, sd, lapse) {
   g.init(s, 0); let hold = 0, aim = null, key = null;

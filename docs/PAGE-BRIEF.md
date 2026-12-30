@@ -2,7 +2,7 @@
 
 The spec calls the player "the drop". On screen it is Blood's mascot, see below.
 
-The rules are finished and live in `game/drip.wasm` (written in Blood). Read `experiment/starter/SPEC.md` for the state layout.
+The rules are finished and live in `game/drip.wasm` (written in Blood). Read `rules/SPEC.md` for the state layout.
 You write the page that draws the state and passes the button in. **No rule, no physics, no score, no level logic in JavaScript.**
 
 Files, nothing else: `game/index.html`, `game/drip.js` (plain ES module, no build step, no library), `game/drip.wasm`, `game/Geist.woff2`.
@@ -31,7 +31,7 @@ The game must look at least as good as the picture, because it moves.
 - Score at the top in Geist 800 exactly like the picture (thousands with a comma), "best 2,010" under it in 500. The score gives a small bump when an item is collected.
 
 ## View
-World units to CSS pixels: `scale = min(width / V, height / 400)` where V goes slowly from 360 to 420 as speed goes from 190 to 340. The player stands 27% from the left in portrait, 22% in landscape. `y = 0` sits at 68% of the height in portrait, 78% in landscape. Camera follows height gently. Canvas pixel ratio: at most 2.
+World units to CSS pixels: `scale = min(width / V, height / 400)` where V goes slowly from 360 to 420 as speed goes from 180 to 340. The player stands 27% from the left in portrait, 22% in landscape. `y = 0` sits at 68% of the height in portrait, 78% in landscape. Camera follows height gently. Canvas pixel ratio: at most 2.
 Must be right at 390x844, 360x640, 844x390, 1440x900, and after turning the phone in the middle of a run (the run continues).
 
 ## Loop

@@ -46,16 +46,5 @@
  "tool_calls": 10,
  "code_lines": 306,
  "wasm_bytes": 12096,
- "suspicious": [
-  "Bash cd SCRATCH/runs/lantern && ls -la && cat SPEC.md && cat BLOOD-SKILL.md && cat src/drip.blood package.blood",
-  "Bash cd SCRATCH/runs/lantern && cat build.sh guide.sh test.sh && ./guide.sh list",
-  "Bash cd SCRATCH/runs/lantern && ./guide.sh language; ./guide.sh ffi",
-  "Bash cd SCRATCH/runs/lantern && ./guide.sh traps; ./guide.sh ownership",
-  "Bash cd SCRATCH/runs/lantern && cat test.mjs",
-  "Bash cd SCRATCH/runs/lantern && ./guide.sh overview; ./guide.sh style; ./guide.sh std | head -80; ./guide.sh perf | head -60",
-  "Bash cd SCRATCH/runs/lantern && for t in overview std language ownership effects bytes packages concurrency testing ui perf ffi style naming traps upgrading; do ./guide.sh $t > /tmp/claude-g-$t.txt 2>&1; done; grep -n -i -E \"sqrt|floor|const |std\\.math|\\.abs\\(|f6",
-  "Write SCRATCH/runs/lantern/src/drip.blood",
-  "Bash cd SCRATCH/runs/lantern && ./build.sh 2>&1 | head -60",
-  "Bash cd SCRATCH/runs/lantern && ./test.sh 2>&1 | tail -70"
- ]
+ "suspicious": []
 }

@@ -19,15 +19,17 @@ for line in open(transcript):
         if b.get("type") == "tool_use" and b["id"] not in ids: ids.add(b["id"]); calls.append((b["name"], b["input"]))
 tok = {k: sum(u.get(k) or 0 for u, _ in seen.values()) for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")}
 
+# the run lived in scratchpad/runs/NAME, also when the folder has been moved since
+home = "SCRATCH/runs/" + os.path.basename(folder)
 suspicious = []
 for tool, inp in calls:
     text = json.dumps(inp)
     if tool in ("Read", "Edit", "Write") :
-        p = os.path.realpath(inp.get("file_path", "")); ok = p.startswith(os.path.realpath(folder) + "/") and "/.run/" not in p
+        p = os.path.realpath(inp.get("file_path", "")); ok = p.startswith(home + "/") and "/.run/" not in p
         if tool != "Read" and re.search(r"(test\.mjs|SPEC\.md|build\.sh|test\.sh|guide\.sh|bridge)", p): ok = False
         if not ok: suspicious.append(f"{tool} {p}")
     elif tool == "Bash":
-        c = inp.get("command", "").replace(folder, ".")
+        c = inp.get("command", "").replace(home, ".")
         if re.search(r"\.blood/|std-store|toolchains|/share/|blood-game|scratchpad|\bcurl\b|\bwget\b|https?://|\.run\b|\bfind\s+[/~]|\bgrep\s+-r\S*\s+\S+\s+[/~]", c) or re.search(r"(^|[;&|(\s])blood(-dev)?\s+(guide|show|map|check|test|build|run|lint|new|pkg|help|-)", c) or re.search(r"(^|\s)(/Users|/opt|~)/", c):
             suspicious.append("Bash " + c[:300])
     elif tool in ("WebSearch", "WebFetch", "Agent", "Skill") or tool.startswith("mcp__"):

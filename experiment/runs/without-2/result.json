@@ -20,18 +20,5 @@
  "tool_calls": 12,
  "code_lines": 342,
  "wasm_bytes": 13178,
- "suspicious": [
-  "Read SCRATCH/runs/marble/SPEC.md",
-  "Read SCRATCH/runs/marble/src/drip.blood",
-  "Bash cd SCRATCH/runs/marble && ls -la && cat package.blood && cat build.sh test.sh",
-  "Bash cd SCRATCH/runs/marble && cat test.mjs",
-  "Write SCRATCH/runs/marble/src/drip.blood",
-  "Bash cd SCRATCH/runs/marble && ./build.sh",
-  "Bash cd SCRATCH/runs/marble && f=src/drip.blood && \nsed -i '' \\\n -e 's/(v as i64) as f64/v.to_i64().to_f64()/' \\\n -e 's/(s\\[12\\] as u64)/s[12].to_u64()/' \\\n -e 's/s\\[12\\] = a as f64/s[12] = a.to_f64()/' \\\n -e 's/(rnd32(s) as f64)/rnd32(s).to_f64()/' \\\n -e 's/(j a",
-  "Bash cd SCRATCH/runs/marble && sed -i '' 's/let mut /let /' src/drip.blood && ./build.sh",
-  "Bash cd SCRATCH/runs/marble && sed -i '' 's/usize/u64/g' src/drip.blood && ./build.sh",
-  "Bash cd SCRATCH/runs/marble && sed -i '' -e 's/rnd(s)/rnd(mut s)/g' -e 's/rnd32(s)/rnd32(mut s)/g' -e 's/make_pillar(s,/make_pillar(mut s,/' -e 's/make_pillar(state,/make_pillar(mut state,/' -e 's/step_live(state,/step_live(mut state,/' src/drip.blood && ./build.",
-  "Bash cd SCRATCH/runs/marble && sed -i '' -e 's/let ev = 0.0/let ev: f64 = 0.0/' -e 's/let cause = 0.0/let cause: f64 = 0.0/' -e 's/let n = 0$/let n: i32 = 0/' -e 's/let x = 1.0/let x: f64 = 1.0/' src/drip.blood && wc -l src/drip.blood && ./build.sh",
-  "Bash cd SCRATCH/runs/marble && ./test.sh"
- ]
+ "suspicious": []
 }
