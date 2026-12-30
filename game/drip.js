@@ -76,7 +76,7 @@ const cv = $('c'), g = cv.getContext('2d', { alpha: false });
 const el = { score: $('score'), best: $('best'), hint: $('hint'), hintText: $('hintText'), mute: $('mute'), end: $('end'), endScore: $('endScore'), endBest: $('endBest'), share: $('share'), shareText: $('shareText') };
 const V = { W: 390, H: 844, dpr: 1, scale0: 1, scale: 1, px: 105, baseY: 574, ps0: 1 / 3, vw: 360, camY: 0 };
 const COL = ['#ea1233', '#ffd9b8', '#0b0206', '#ff8f80', '#fff3ea'];
-let sideG = null, spr = null, layers = null, moon = null, skyG = null, bodyG = null, bleedG = null, gen = 0, mg = null, rimG = null, lightG = null;
+let gapG = null, edgeLG = null, sideG = null, spr = null, layers = null, moon = null, skyG = null, bodyG = null, bleedG = null, gen = 0, mg = null, rimG = null, lightG = null;
 
 // ---- sprites (drawn once per size change, in world units)
 function sprite(w, h, ox, oy, d, draw) {
@@ -97,8 +97,15 @@ function tokenSprite(d) { // the item from the picture: cream disc, red ring, re
   const r = 10.5, S = 30;
   return sprite(S * 2, S * 2, S, S, d, x => {
     x.fillStyle = radial(x, 0, 0, r * 2.5, [[0, 'rgba(255,217,184,.7)'], [1, 'rgba(255,217,184,0)']]); x.beginPath(); x.arc(0, 0, r * 2.5, 0, TAU); x.fill();
-    x.fillStyle = '#fff6ea'; x.strokeStyle = '#d81f3c'; x.lineWidth = r * 0.26; x.beginPath(); x.arc(0, 0, r, 0, TAU); x.fill(); x.stroke();
-    x.fillStyle = '#d81f3c'; x.beginPath(); x.moveTo(0, -r * 0.5); x.bezierCurveTo(r * 0.1, -r * 0.2, r * 0.42, 0, r * 0.42, r * 0.2); x.arc(0, r * 0.2, r * 0.42, 0, PI); x.bezierCurveTo(-r * 0.42, 0, -r * 0.1, -r * 0.2, 0, -r * 0.5); x.fill();
+    x.strokeStyle = 'rgba(52,2,18,.6)'; x.lineWidth = r * 0.26 + 2.6; x.beginPath(); x.arc(0, 0, r, 0, TAU); x.stroke(); // a dark edge, so it stays readable in front of the pale moon
+    x.fillStyle = '#fff6ea'; x.strokeStyle = '#c4122f'; x.lineWidth = r * 0.34; x.beginPath(); x.arc(0, 0, r, 0, TAU); x.fill(); x.stroke();
+    x.fillStyle = '#b80f2c'; x.beginPath(); x.moveTo(0, -r * 0.5); x.bezierCurveTo(r * 0.1, -r * 0.2, r * 0.42, 0, r * 0.42, r * 0.2); x.arc(0, r * 0.2, r * 0.42, 0, PI); x.bezierCurveTo(-r * 0.42, 0, -r * 0.1, -r * 0.2, 0, -r * 0.5); x.fill();
+  });
+}
+function plusSprite(d) { // the "+5" that rises from a collected item
+  return sprite(44, 26, 22, 13, d, x => {
+    x.font = '800 16px Geist, ui-sans-serif, system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
+    x.lineWidth = 4.4; x.strokeStyle = 'rgba(70,2,22,.55)'; x.strokeText('+5', 0, 0.5); x.fillStyle = '#fff3ea'; x.fillText('+5', 0, 0.5);
   });
 }
 function softSprite(d, w, h, stops) { return sprite(w, h, w / 2, h / 2, d, x => { x.scale(1, h / w); x.fillStyle = radial(x, 0, 0, w / 2, stops); x.beginPath(); x.arc(0, 0, w / 2, 0, TAU); x.fill(); }); }
@@ -205,7 +212,7 @@ function buildLayers() {
   layers = [
     mkL(880, 0.05, arches(1, 900, 120, '#a8182f', 0.55)),
     mkL(1100, 0.09, hill(1180, 46, 2, 5, 1, '#8d1029')),
-    mkL(1110, 0.17, arches(2, 1130, 86, '#5f0a1f', 1)),
+    mkL(1110, 0.17, arches(2, 1130, 86, '#a41a33', 0.92)), // lighter and redder than the pillars, so nobody takes them for ground
     mkL(1270, 0.3, hill(1350, 40, 3, 6, 3, '#460716')),
   ];
   const mt = (top, f, draw, drift) => { const L = mkL(top, f, draw); L.drift = drift; return L; };
@@ -229,7 +236,7 @@ function layout() {
   st.setProperty('--fs', fs + 'px'); st.setProperty('--gy', V.baseY + 'px'); st.setProperty('--hy', (land ? V.H * 0.165 : 62 * V.scale0 + 16) + 'px');
   skyG = g.createLinearGradient(0, 0, 0, V.H);
   for (const [o, c] of [[0, '#1b0410'], [0.34, '#5a0a22'], [0.56, '#c4213a'], [0.72, '#ff6a4d'], [1, '#ff6a4d']]) skyG.addColorStop(o, c);
-  bodyG = g.createLinearGradient(0, 0, 0, 640 / 3 * 1.0); bodyG.addColorStop(0, '#3a0716'); bodyG.addColorStop(0.5, '#170309'); bodyG.addColorStop(1, '#0c0206');
+  bodyG = g.createLinearGradient(0, 0, 0, 640 / 3 * 1.0); bodyG.addColorStop(0, '#3d0818'); bodyG.addColorStop(0.5, '#250612'); bodyG.addColorStop(1, '#190409');
   bleedG = g.createLinearGradient(0, 0, 0, 34); bleedG.addColorStop(0, 'rgba(196,16,44,.34)'); bleedG.addColorStop(1, 'rgba(196,16,44,0)');
   const d = Math.min(V.dpr * V.scale0, 4);
   capG = g.createLinearGradient(0, 0, 0, CGH); capG.addColorStop(0, '#fa3640'); capG.addColorStop(0.1, '#ee2e3e'); capG.addColorStop(CT / CGH, '#dc253b'); capG.addColorStop(1, '#bf0b2b');
@@ -238,6 +245,8 @@ function layout() {
   rimG = g.createLinearGradient(25, -50, -22, -10); rimG.addColorStop(0, 'rgba(255,228,208,.95)'); rimG.addColorStop(0.5, 'rgba(255,170,150,.3)'); rimG.addColorStop(1, 'rgba(255,140,120,.1)'); // warm rim, strongest on the moon side
   lightG = radial(g, 8, -4, 38, [[0, 'rgba(255,70,80,.5)'], [1, 'rgba(255,70,80,0)']]);
   sideG = g.createLinearGradient(4, 0, 34, 0); sideG.addColorStop(0, 'rgba(255,200,176,0)'); sideG.addColorStop(0.55, 'rgba(255,200,176,.26)'); sideG.addColorStop(1, 'rgba(255,200,176,0)');
+  gapG = g.createLinearGradient(0, 0, 0, 260); for (const [o, c] of [[0, 'rgba(16,1,7,0)'], [0.05, 'rgba(14,1,6,.5)'], [0.16, 'rgba(10,1,5,.84)'], [0.4, 'rgba(6,0,3,.97)'], [1, 'rgba(4,0,2,1)']]) gapG.addColorStop(o, c);
+  edgeLG = g.createLinearGradient(0, 11, 0, 161); for (const [o, c] of [[0, 'rgba(255,138,122,.3)'], [0.45, 'rgba(255,110,100,.12)'], [1, 'rgba(255,110,100,0)']]) edgeLG.addColorStop(o, c);
   const pd = d * 1.15;
   spr = {
     capD: d, drop: dropSprite(pd), token: tokenSprite(pd),
@@ -252,11 +261,13 @@ function layout() {
 // ---------------------------------------------------------------- effects
 const NP = 400, FX = { x: new Float32Array(NP), y: new Float32Array(NP), vx: new Float32Array(NP), vy: new Float32Array(NP), life: new Float32Array(NP), max: new Float32Array(NP), size: new Float32Array(NP), rot: new Float32Array(NP), vr: new Float32Array(NP), grav: new Float32Array(NP), kind: new Uint8Array(NP), col: new Uint8Array(NP), cl: new Uint8Array(NP) };
 let np = 0;
-const D_DROP = 0, D_DOT = 1, D_BIT = 2, D_RING = 3, D_SPARK = 4, D_STAIN = 5, D_FLASH = 6;
+const D_DROP = 0, D_DOT = 1, D_BIT = 2, D_RING = 3, D_SPARK = 4, D_STAIN = 5, D_FLASH = 6, D_TEXT = 7;
 function spawn(kind, x, y, vx, vy, life, size, col = 0, grav = 900, cl = 0, vr = 0) {
   if (np >= NP) return;
   const i = np++; FX.kind[i] = kind; FX.x[i] = x; FX.y[i] = y; FX.vx[i] = vx; FX.vy[i] = vy; FX.life[i] = FX.max[i] = life; FX.size[i] = size; FX.col[i] = col; FX.grav[i] = grav; FX.cl[i] = cl; FX.rot[i] = Math.random() * TAU; FX.vr[i] = vr;
 }
+const STEP_UP = 24, ARM_R = 27.7; // the rules' step height; how far the drawn mascot reaches to the side (arm tips)
+let yo = 0, yoP = 0, MLIM = 99; // drawn height offset while he scrambles up a ledge (this step, the step before); distance to a wall on the right
 const few = n => (RM ? Math.max(1, Math.round(n * 0.3)) : n);
 const rnd = (a, b) => a + Math.random() * (b - a);
 let S = null, prev = new Float64Array(320), shake = 0, anim = 0;
@@ -269,6 +280,7 @@ function updateFx(dt, ix, iy) {
     const k = FX.kind[i];
     if ((FX.life[i] -= dt) <= 0) { np--; for (const a of FX_ARR) a[i] = a[np]; continue; }
     if (k === D_STAIN || k === D_RING || k === D_FLASH) continue;
+    if (k === D_TEXT) { FX.y[i] += FX.vy[i] * dt; continue; }
     if (k === D_SPARK) {
       const tx = ix, ty = iy + 22, f = Math.min(1, dt * 6);
       FX.vx[i] *= 1 - f; FX.vy[i] *= 1 - f; FX.x[i] += (FX.vx[i] + (tx - FX.x[i]) * 9) * dt; FX.y[i] += (FX.vy[i] + (ty - FX.y[i]) * 9) * dt; continue;
@@ -286,7 +298,7 @@ function updateFx(dt, ix, iy) {
 const FX_ARR = [FX.x, FX.y, FX.vx, FX.vy, FX.life, FX.max, FX.size, FX.rot, FX.vr, FX.grav, FX.kind, FX.col, FX.cl];
 function drawFx(x, front) {
   for (let i = 0; i < np; i++) {
-    const k = FX.kind[i]; if ((k === D_DROP && FX.cl[i] === 2) !== front) continue;
+    const k = FX.kind[i]; if ((k === D_TEXT || (k === D_DROP && FX.cl[i] === 2)) !== front) continue;
     const px = FX.x[i], py = -FX.y[i], f = FX.life[i] / FX.max[i], s = FX.size[i];
     if (k === D_DROP) { const a = f < 0.3 ? f / 0.3 : 1, r = s * (f < 0.3 ? 0.5 + 0.5 * a : 1); x.globalAlpha = a; x.drawImage(spr.drop.c, px - r, py - r, r * 2, r * 2); x.globalAlpha = 1; }
     else if (k === D_DOT) { x.globalAlpha = Math.min(1, f * 3); x.fillStyle = COL[FX.col[i]]; x.beginPath(); x.arc(px, py, s * (0.4 + 0.6 * f), 0, TAU); x.fill(); x.globalAlpha = 1; }
@@ -294,6 +306,7 @@ function drawFx(x, front) {
     else if (k === D_RING) { const u = 1 - f; x.globalAlpha = f * 0.85; x.strokeStyle = COL[FX.col[i]]; x.lineWidth = 0.5 + 1.8 * f; x.beginPath(); x.arc(px, py, s * (0.25 + 0.75 * (1 - f * f)), 0, TAU); x.stroke(); x.globalAlpha = 1; void u; }
     else if (k === D_SPARK) { const a = Math.min(1, f * 4), r = s * (0.5 + f * 0.5); x.globalAlpha = a; x.fillStyle = COL[FX.col[i]]; x.beginPath(); x.moveTo(px, py - r); x.quadraticCurveTo(px, py, px + r * 0.6, py); x.quadraticCurveTo(px, py, px, py + r); x.quadraticCurveTo(px, py, px - r * 0.6, py); x.quadraticCurveTo(px, py, px, py - r); x.fill(); x.globalAlpha = 1; }
     else if (k === D_STAIN) { x.globalAlpha = Math.min(1, f * 2.5); x.fillStyle = COL[FX.col[i]]; x.beginPath(); x.ellipse(px, py + 4.2, s * 1.6, s * 0.55 * (0.4 + 0.6 * f), 0, 0, TAU); x.fill(); x.globalAlpha = 1; }
+    else if (k === D_TEXT) { if (spr.plus) { const u = 1 - f; put(x, spr.plus, px, py, Math.min(1, u * 9) * (f < 0.4 ? f / 0.4 : 1)); } }
     else if (k === D_FLASH) { const r = s * (1.3 - f * 0.5); x.globalAlpha = f; x.drawImage(spr.flash.c, px - r, py - r, r * 2, r * 2); x.globalAlpha = 1; }
   }
 }
@@ -302,13 +315,13 @@ function drawFx(x, front) {
 const WALL = { on: false, has: false, x: 0, y0: 0, y1: 0 };
 function wallCheck(dt) {
   let hit = -1;
-  if (phase !== 'dead' && S[1] === 1) for (let i = 0; i < 12; i++) { const p = 32 + 8 * i; if (Math.abs(S[2] - (S[p] - 14)) < 0.01 && S[3] < S[p + 2] - 12) { hit = p; break; } }
+  if (phase !== 'dead' && S[1] === 1) for (let i = 0; i < 12; i++) { const p = 32 + 8 * i; if (Math.abs(S[2] - (S[p] - 14)) < 0.01 && S[3] < S[p + 2] - STEP_UP) { hit = p; break; } }
   if (hit >= 0) {
     const low = S[3] + 24;
     if (!WALL.on) {
       tc = 0; tLen = Math.min(tLen, 24); WALL.on = WALL.has = true; WALL.x = S[hit]; WALL.y0 = WALL.y1 = Math.min(low, S[hit + 2] - 4);
       for (let i = 0, n = few(8); i < n; i++) spawn(D_DROP, S[2] + 12, low + rnd(-12, 12), rnd(-220, -50), rnd(-40, 150), rnd(0.4, 0.7), rnd(1.4, 3.2), 0, 1000, 1);
-      spawn(D_RING, S[2] + 14, low, 0, 0, 0.3, 24, 3); shake = Math.max(shake, RM ? 0 : 2.6); sfx.land(0.8);
+      spawn(D_RING, S[2] + 14, low, 0, 0, 0.3, 16, 3); shake = Math.max(shake, RM ? 0 : 2.6); sfx.land(0.8);
     }
     WALL.y1 = Math.min(WALL.y1, low);
   } else WALL.on = false;
@@ -325,8 +338,8 @@ const trailAt = k => { const j = (th - 1 - Math.min(k, tc - 1) + TN * 2) % TN; r
 const TM = 9, TB = 12, RP = new Float32Array(2 * (TB + 1)), TL = new Float32Array(2 * (TM + 1)), TR = new Float32Array(2 * (TM + 1)); // ribbon points, its two edges
 function drawTrail(x, ix, iy, grounded, dt) {
   tLen += ((grounded ? 22 : S[4] < 0 ? 54 : 72) - tLen) * (1 - Math.exp(-dt * (grounded ? 20 : 11))); // ribbon length in world units
-  if (tc < 3) return;
-  const air = clamp((tLen - 24) / 30, 0, 1), w0 = 8 + 17 * air, step = tLen / TM, o = RP, wob = RM ? 0 : air * 3.4;
+  if (tc < 3 || mas.wl > 0.3) return; // none while he is pressed against a wall
+  const air = clamp((tLen - 24) / 30, 0, 1), w0 = 10.5 + 14.5 * air, step = tLen / TM, o = RP, wob = RM ? 0 : air * 3.4;
   let ax = (o[0] = ix - 13), ay = (o[1] = iy + 4 + 16.5 * air), acc = 0, k = 1; // fat smear at the feet on the ground, a ribbon from the back in the air
   for (let i = 0; i < tc && k <= TB; i++) { // points spaced evenly along the path the drop has taken
     const j = (th - 1 - i + TN) % TN, qx = TX[j] - 13, qy = TY[j] + 4 + 16.5 * air, d = Math.hypot(qx - ax, qy - ay);
@@ -365,7 +378,7 @@ function drawTrail(x, ix, iy, grounded, dt) {
 }
 
 // ---------------------------------------------------------------- the mascot
-const mas = { phase: 0, sq: 0, sqv: 0, blinkAt: 2, blinkT: -1, happy: 0, hx: 0, hy: 0, hvx: 0, hvy: 0, aN: 0.3, aF: -0.3, gx: 1, gy: 0, lean: 0, fl: 0, wl: 0 };
+const mas = { phase: 0, sq: 0, sqv: 0, blinkAt: 2, blinkT: -1, happy: 0, hx: 0, hy: 0, hvx: 0, hvy: 0, aN: 0.3, aF: -0.3, gx: 1, gy: 0, lean: 0, fl: 0, wl: 0, lf: 0 };
 const HAT_TIP = [9, -17]; // where the tip of the hat rests; the spring moves it
 let hatObj = { on: false, x: 0, y: 0, vx: 0, vy: 0, rot: 0, vr: 0, t: 0, rest: false };
 const BUG_BODY = new Path2D('M-62-10a62 66 0 0 1 124 0q-62 16-124 0z'), BUG_WING = new Path2D('M4-75Q14-40 6-6'), BUG_GLOSS = new Path2D('M22-66a52 52 0 0 1 32 40');
@@ -387,10 +400,11 @@ function updateMascot(dt, S) {
   }
   let tn, tf;
   if (m.wl > 0.5) { tn = PI - 1.5 + Math.sin(t * 26) * 0.3; tf = -(PI - 0.4) + Math.sin(t * 26 + 1) * 0.12; }
+  else if (m.lf > 0.35) { tn = PI - 0.85 + Math.sin(t * 30) * 0.1; tf = -(PI - 0.85) + Math.sin(t * 30 + 1) * 0.1; } // up over the edge: arms up
   else if (gr) { tn = 0.5 + 0.55 * s; tf = -0.5 - 0.55 * s; }
   else if (vy > 0) { tn = PI - 0.72 + Math.sin(t * 20) * 0.08; tf = -(PI - 0.72) + Math.sin(t * 20 + 1) * 0.08; }
   else { const w = Math.sin(t * 34) * 0.36; tn = PI - 1.05 + w; tf = -(PI - 1.05) - w; }
-  const f = Math.min(1, dt * 22); m.aN += (tn - m.aN) * f; m.aF += (tf - m.aF) * f;
+  const f = Math.min(1, dt * (m.lf > 0.35 ? 40 : 22)); m.aN += (tn - m.aN) * f; m.aF += (tf - m.aF) * f;
   m.gx += (1.1 - m.gx) * Math.min(1, dt * 10); m.gy += ((gr ? 0 : vy > 0 ? -1.5 : 1.5) - m.gy) * Math.min(1, dt * 14);
   m.lean += ((gr ? 0.06 : clamp(-vy * 0.00019, -0.11, 0.16)) - m.lean) * Math.min(1, dt * 12);
   if (m.happy > 0) m.happy -= dt;
@@ -417,13 +431,15 @@ function drawHat(x, tx, ty) { // origin = middle of the band; a real horn that b
 function drawMascot(x, ix, iy, S) {
   const m = mas, vy = S[4], gr = S[5] === 1, s = Math.sin(m.phase), c = Math.cos(m.phase), wl = m.wl;
   const stretch = vy > 0 ? 0.1 * clamp(vy / 560, 0, 1) : 0.06 * clamp(-vy / 900, 0, 1);
-  const sy = (1 + stretch) * (1 - clamp(m.sq, -0.3, 0.4)) * (1 + 0.08 * wl), sx = clamp(1 / sy, 0.8, 1.32) * (1 - 0.2 * wl);
-  x.save(); x.translate(ix - 6 * wl, -iy); x.rotate(m.lean * (1 - wl)); x.scale(sx, sy);
+  const lf = m.lf, sy = (1 + stretch) * (1 - clamp(m.sq, -0.3, 0.4)) * (1 + 0.08 * wl) * (1 - 0.1 * lf), sx0 = clamp(1 / sy, 0.8, 1.32);
+  // a wall on the right: he is squeezed flat so that his right side ends exactly at the wall, never inside it
+  const sx = Math.max(Math.min(sx0, MLIM / ARM_R), sx0 * 0.6), shift = Math.max(0, ARM_R * sx - MLIM);
+  x.save(); x.translate(ix - shift, -iy); x.rotate(m.lean * (1 - wl)); x.scale(sx, sy);
   const bob = gr ? -Math.abs(s) * 1.5 : 0; x.translate(0, bob);
   const sil = new Path2D(BODYP); // body, legs and arms are ONE silhouette: one fill, one gradient, no outline between the parts
   for (let i = 0; i < 2; i++) { // legs: short and plump
     const ph = i ? -1 : 1, lx = i ? 11.2 : -9.2; let ox, oy;
-    if (wl > 0.5) { ox = Math.sin(anim * 30 + i * 2) * 2.4; oy = 2 + (1 + Math.sin(anim * 30 + i * 2)) * 1.5; } else if (gr) { ox = c * ph * 3.6; oy = Math.max(0, s * ph) * 4.2; } else if (vy > 0) { ox = ph * 1.2; oy = 2.4 + i * 1.2; } else { ox = ph * 3.4; oy = 1.6; }
+    if (wl > 0.5 || lf > 0.35) { ox = Math.sin(anim * 30 + i * 2) * 2.4; oy = 2 + (1 + Math.sin(anim * 30 + i * 2)) * 1.5; } else if (gr) { ox = c * ph * 3.6; oy = Math.max(0, s * ph) * 4.2; } else if (vy > 0) { ox = ph * 1.2; oy = 2.4 + i * 1.2; } else { ox = ph * 3.4; oy = 1.6; }
     const fy = -oy - bob;
     limb(sil, lx, -13, 6, lx + ox, fy - 5.2, 5.2); sil.moveTo(lx + ox + 8.8, fy - 4.4); sil.ellipse(lx + ox + 1.6, fy - 4.4, 7.2, 4.4, 0, 0, TAU); sil.closePath();
   }
@@ -478,12 +494,13 @@ function drawBug(x, bx, top, dir, t, sx, sy, rot, ph) {
 
 // ---------------------------------------------------------------- drawing
 let W = 390, needRender = true;
+const PX0 = new Float32Array(12), PX1 = new Float32Array(12), PT = new Float32Array(12);
 function render(alpha, dt) {
   const { dpr, H } = V; W = V.W;
-  const ix = li(prev[2], S[2], alpha), iy = li(prev[3], S[3], alpha), status = S[1];
+  const ix = li(prev[2], S[2], alpha), iy = li(prev[3], S[3], alpha), status = S[1], dY = iy + li(yoP, yo, alpha); // dY: where he is drawn (a low ledge is climbed, not jumped)
   V.vw += (clamp(360 + (S[6] - 180) * 60 / 160, 360, 420) - V.vw) * (1 - Math.exp(-dt * 0.6));
   const sc = V.scale = Math.min(W / V.vw, H / 400), ps = sc / 3;
-  V.camY += (clamp(iy * 0.5, 0, 90) - V.camY) * (1 - Math.exp(-dt * 3));
+  V.camY += (clamp(dY * 0.5, 0, 90) - V.camY) * (1 - Math.exp(-dt * 3));
   const camY = V.camY, px = V.px, baseY = V.baseY;
   const shx = shake > 0.05 ? (Math.random() - 0.5) * 2 * shake : 0, shy = shake > 0.05 ? (Math.random() - 0.5) * 2 * shake : 0;
   g.setTransform(dpr, 0, 0, dpr, shx * dpr, shy * dpr);
@@ -503,7 +520,18 @@ function render(alpha, dt) {
   // the level, in world units (x right, y drawn as -y)
   g.setTransform(dpr * sc, 0, 0, dpr * sc, dpr * (px - ix * sc + shx), dpr * (baseY + camY * sc + shy));
   const vl = ix - (px + 60) / sc, vr = ix + (W - px + 60) / sc, vb = (H - baseY) / sc - camY + 10;
-  let under = NaN;
+  let under = NaN, n = 0; MLIM = 99;
+  for (let i = 0; i < 12; i++) { // the visible pillars, left to right (the order of the records means nothing)
+    const p = 32 + 8 * i, x0 = li(prev[p], S[p], alpha), x1 = li(prev[p + 1], S[p + 1], alpha);
+    if (x1 - x0 < 1) continue;
+    if (x0 > ix - 20 && iy < S[p + 2] - STEP_UP + 2) { const w = clamp((S[p + 2] - STEP_UP + 2 - iy) / 8, 0, 1); MLIM = Math.min(MLIM, x0 - ix + (1 - w) * 80); }
+    if (x1 < vl || x0 > vr) continue;
+    let k = n++; while (k > 0 && PX0[k - 1] > x0) { PX0[k] = PX0[k - 1]; PX1[k] = PX1[k - 1]; PT[k] = PT[k - 1]; k--; } PX0[k] = x0; PX1[k] = x1; PT[k] = S[p + 2];
+  }
+  for (let k = 0; k + 1 < n; k++) { // the gap between two pillars is a drop: dark at once, darker further down
+    const a = PX1[k] - 1.5, b = PX0[k + 1] + 1.5; if (b - a < 4) continue;
+    const t = Math.min(PT[k], PT[k + 1]); g.translate(0, -t); g.fillStyle = gapG; g.fillRect(a, 0, b - a, vb + t); g.translate(0, t);
+  }
   for (let i = 0; i < 12; i++) {
     const p = 32 + 8 * i, x0 = li(prev[p], S[p], alpha), x1 = li(prev[p + 1], S[p + 1], alpha), top = S[p + 2];
     if (x1 < vl || x0 > vr) continue;
@@ -513,6 +541,7 @@ function render(alpha, dt) {
     if (x0 > vl - 20) g.arcTo(a, 3, a + 11, 3, 11);
     g.arcTo(x1, 3, x1, 14, 11); g.lineTo(x1, vb + top); g.fill();
     g.fillStyle = bleedG; g.fillRect(a, 12, x1 - a, 34);
+    g.fillStyle = edgeLG; g.fillRect(x1 - 2.2, 11, 2.2, 150); if (x0 > vl - 20) g.fillRect(x0, 11, 2.2, 150); // a faint light on the inner edges
     g.translate(0, top);
     if (x1 - x0 > 900) drawStartCap(x0, x1, top, vl, vr);
     else {
@@ -522,17 +551,18 @@ function render(alpha, dt) {
   }
   if (WALL.has) for (let i = 0; i < 12; i++) { // the wet streak the wall hit left on the pillar's side
     const p = 32 + 8 * i; if (Math.abs(S[p] - WALL.x) > 0.5) continue;
-    const xw = WALL.x + 3.4, a = -Math.min(WALL.y0, S[p + 2] - 4), b = -WALL.y1;
+    const xw = WALL.x + 2.6, a = -Math.min(WALL.y0, S[p + 2] - 4), b = -WALL.y1;
     g.fillStyle = '#e0102f'; g.beginPath(); limb(g, xw, a, 3.9, xw, Math.max(b, a + 0.1), 2.5); g.fill();
     g.fillStyle = 'rgba(255,150,140,.5)'; g.fillRect(xw - 2, a + 1, 1.1, Math.max(0, b - a - 4));
   }
   // items, bugs
-  for (let j = 0; j < 48; j++) {
+  const ia = phase === 'dead' ? clamp(1 - (performance.now() - deadAt) / 280, 0, 1) : 1; // behind the end screen there are no items to shine through
+  if (ia > 0) for (let j = 0; j < 48; j++) {
     const q = 128 + 3 * j;
     if (S[q + 2] !== 1) continue;
     const x = li(prev[q], S[q], alpha), y = li(prev[q + 1], S[q + 1], alpha);
     if (x < vl || x > vr) continue;
-    put(g, spr.token, x, -(y + Math.sin(anim * 3.2 + j * 1.7) * 2.4));
+    put(g, spr.token, x, -(y + Math.sin(anim * 3.2 + j * 1.7) * 2.4), ia);
   }
   for (let i = 0; i < 12; i++) {
     const p = 32 + 8 * i; if (S[p + 3] !== 1) continue;
@@ -544,9 +574,9 @@ function render(alpha, dt) {
   // the mascot
   if (status !== 2) {
     if (under === under) put(g, spr.shadow, ix + 2, -under - 0.5, (1 - clamp((iy - under) / 60, 0, 1)) * 0.9);
-    put(g, spr.glow, ix, -(iy + 26), 1);
-    drawTrail(g, ix, iy, S[5] === 1, dt);
-    drawMascot(g, ix, iy, S);
+    put(g, spr.glow, ix, -(dY + 26), 1);
+    drawTrail(g, ix, dY, S[5] === 1, dt);
+    drawMascot(g, ix, dY, S);
   }
   if (hatObj.on) { g.save(); g.translate(hatObj.x, -hatObj.y); g.rotate(hatObj.rot); drawHat(g, HAT_TIP[0], HAT_TIP[1] + (hatObj.rest ? 0 : -4 + Math.sin(hatObj.t * 9) * 3)); g.restore(); }
   drawFx(g, true);
@@ -570,17 +600,18 @@ const ptrs = new Set(), keys = new Set();
 const isHeld = () => ptrs.size + keys.size > 0;
 
 function resetFx() {
-  np = 0; tc = 0; th = 0; GR.length = 0; WALL.on = WALL.has = false; hatObj.on = false; for (const b of BF) b.on = false; tLen = 20;
-  Object.assign(mas, { sq: 0, sqv: 0, hx: 0, hy: 0, hvx: 0, hvy: 0, happy: 0, aN: 0.3, aF: -0.3, lean: 0.06, wl: 0 }); shake = 0; V.camY = 0; V.vw = 360; streak = 0;
+  np = 0; tc = 0; th = 0; GR.length = 0; WALL.on = WALL.has = false; hatObj.on = false; for (const b of BF) b.on = false; tLen = 20; yo = yoP = 0; MLIM = 99;
+  Object.assign(mas, { sq: 0, sqv: 0, hx: 0, hy: 0, hvx: 0, hvy: 0, happy: 0, aN: 0.3, aF: -0.3, lean: 0.06, wl: 0, lf: 0 }); shake = 0; V.camY = 0; V.vw = 360; streak = 0;
 }
-function setHint(t) { if (t) el.hintText.textContent = t; el.hint.classList.toggle('off', !t); }
+let h2on = false;
+function setHint(t) { h2on = t === HOLD; if (t) el.hintText.textContent = t; el.hint.classList.toggle('off', !t); }
 function setScore(n) { if (n !== lastScore) { lastScore = n; el.score.textContent = fmt(n); } }
 function showBest() { el.best.textContent = best > 0 ? 'best ' + fmt(best) : ''; }
 function start(seed, wait) {
   clearTimeout(endTimer); curSeed = seed >>> 0; wasm.init(curSeed, wait); S = wasm.S(); prev.set(S); resetFx();
   phase = wait ? 'wait' : 'run'; acc = 0; pend = 0; lastRunX = S[2]; lastScore = -1; setScore(0); showBest();
   document.body.classList.remove('dead'); el.end.classList.remove('on'); el.end.setAttribute('aria-hidden', 'true');
-  setHint(wait ? 'tap to jump' : ''); needRender = true;
+  h2.shown = false; setHint(wait ? 'tap to jump' : ''); needRender = true;
 }
 const newSeed = () => { try { return crypto.getRandomValues(new Uint32Array(1))[0]; } catch { return (Math.random() * 4294967296) >>> 0; } };
 function die() {
@@ -619,6 +650,8 @@ function onEvents(ev) {
     const ix = S[q], iy = S[q + 1], now = performance.now();
     streak = now - streakAt < 1500 ? streak + 1 : 0; streakAt = now; sfx.collect(streak);
     spawn(D_RING, ix, iy, 0, 0, 0.42, 26, 4); spawn(D_FLASH, ix, iy, 0, 0, 0.26, 22);
+    if (!spr.plus && document.fonts?.check?.('800 16px Geist')) spr.plus = plusSprite(spr.capD * 1.15);
+    spawn(D_TEXT, ix, Math.max(iy + 14, S[3] + 66), 0, RM ? 0 : 38, 0.85, 1, 0, 0); // rises from the item, clear of his face
     for (let i = 0, n = few(4); i < n; i++) { const a = Math.random() * TAU; spawn(D_SPARK, ix + Math.cos(a) * 12, iy + Math.sin(a) * 12, Math.cos(a) * 110, Math.sin(a) * 110, rnd(0.3, 0.44), rnd(3, 4.6), 4); }
     el.score.animate?.([{ transform: 'scale(1)' }, { transform: 'scale(1.16)' }, { transform: 'scale(1)' }], { duration: 240, easing: 'ease-out' });
   }
@@ -633,14 +666,18 @@ function onEvents(ev) {
   }
   if (ev & 16) die();
 }
+const LIFT_KEEP = Math.exp(-STEP / 0.03); // the lift is gone after about 90 ms
+const HOLD = 'hold to jump higher', h2 = { shown: false, at: 0, held: 0 };
 function runSteps(dt) {
   acc += Math.min(dt, 0.1);
   while (acc >= STEP && phase !== 'dead') {
-    prev.set(S);
+    prev.set(S); yoP = yo;
     const h = suppress ? 0 : isHeld() || pend ? 1 : 0; pend = 0;
     wasm.step(h);
+    yo *= LIFT_KEEP; const dy = S[3] - prev[3]; if (S[5] === 1 && S[1] === 1 && dy > 1) yo = Math.max(-STEP_UP - 8, yo - dy); // the rules lift him onto a low ledge in one step: draw him climbing it
     if (S[1] === 1 && phase === 'wait') { phase = 'run'; setHint(''); }
-    trailPush(S[2], S[3]);
+    if (phase === 'run' && (S[10] & 1) && !h2.shown && !store.get('drip.held') && best < 150) { h2.shown = true; h2.at = performance.now(); setHint(HOLD); } // after the first jump: the second hint
+    trailPush(S[2], S[3] + yo);
     onEvents(S[10]);
     acc -= STEP;
   }
@@ -655,6 +692,8 @@ function frame(now) {
   const alpha = phase === 'dead' ? 1 : clamp(acc / STEP, 0, 1);
   // run effects that need frame time
   const ix = li(prev[2], S[2], alpha), iy = li(prev[3], S[3], alpha);
+  mas.lf = clamp(-li(yoP, yo, alpha) / 9, 0, 1);
+  if (h2on) { const n = performance.now(); if (isHeld() && n - h2.held >= 200) { store.set('drip.held', '1'); setHint(''); } else if (n - h2.at > 6000) setHint(''); } // he has held a jump: he knows now
   updateMascot(dt, S); updateFx(dt, ix, iy); updateBugFall(dt);
   if (shake > 0) shake *= Math.exp(-dt * 11);
   if (phase !== 'dead' && S[5] === 1 && S[1] !== 2 && Math.abs(S[2] - lastRunX) > (RM ? 40 : 13)) { // splashes and dots left on the cap
@@ -701,6 +740,7 @@ function onPress() {
   if (phase === 'dead') { if (performance.now() - deadAt >= 350) { start(newSeed(), 0); suppress = true; } return; }
   if (phase === 'pause') { phase = S[1] === 0 ? 'wait' : 'run'; last = 0; acc = 0; setHint(S[1] === 0 ? 'tap to jump' : ''); suppress = true; return; }
   if (!suppress) pend = 1;
+  if (ptrs.size + keys.size === 1) h2.held = performance.now();
 }
 const onRelease = () => { if (!isHeld()) suppress = false; };
 const releaseAll = () => { ptrs.clear(); keys.clear(); onRelease(); };
@@ -740,7 +780,7 @@ async function share() {
   let ok = false;
   try { await navigator.clipboard.writeText(text + ' ' + url); ok = true; } catch {}
   if (!ok) { const t = document.createElement('textarea'); t.value = text + ' ' + url; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0'; document.body.appendChild(t); t.select(); t.setSelectionRange(0, 9999); try { ok = document.execCommand('copy'); } catch {} t.remove(); }
-  if (ok) { el.shareText.textContent = 'copied'; clearTimeout(copiedT); copiedT = setTimeout(() => (el.shareText.textContent = 'share'), 1500); }
+  el.shareText.textContent = ok ? 'copied' : 'could not copy'; clearTimeout(copiedT); copiedT = setTimeout(() => (el.shareText.textContent = 'share'), 1500);
 }
 
 // ---------------------------------------------------------------- boot
