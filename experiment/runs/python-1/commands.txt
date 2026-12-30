@@ -1,0 +1,8 @@
+Bash  cd . && ls -la && cat SPEC.md && cat drip.py && cat test.sh
+Bash  cd . && cat bridge.py test-python.mjs && grep -n "name\|test(" test.mjs | head -120
+Bash  cd . && sed -n 1,95p test.mjs
+Bash  cd . && sed -n 95,290p test.mjs
+Write  ./drip.py
+Bash  cd . && ./test.sh waiting; ./test.sh press
+Bash  cd . && ./test.sh bug 2>&1 | grep -v "^ok"; ./test.sh the 2>&1 | grep -v "^ok"; ./test.sh pillars 2>&1 | grep -v "^ok"; ./test.sh item 2>&1 | grep -v "^ok"
+Bash  cd . && time ./test.sh 2>&1 | tail -60

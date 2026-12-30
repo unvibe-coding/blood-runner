@@ -103,94 +103,86 @@ function tokenSprite(d) { // the item from the picture: cream disc, red ring, re
   });
 }
 function plusSprite(d) { // the "+5" that rises from a collected item
-  return sprite(44, 26, 22, 13, d, x => {
-    x.font = '800 16px Geist, ui-sans-serif, system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
-    x.lineWidth = 4.4; x.strokeStyle = 'rgba(70,2,22,.55)'; x.strokeText('+5', 0, 0.5); x.fillStyle = '#fff3ea'; x.fillText('+5', 0, 0.5);
+  return sprite(36, 22, 18, 11, d, x => {
+    x.font = '800 13px Geist, ui-sans-serif, system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
+    x.lineWidth = 3.6; x.strokeStyle = 'rgba(70,2,22,.55)'; x.strokeText('+5', 0, 0.5); x.fillStyle = '#fff3ea'; x.fillText('+5', 0, 0.5);
   });
 }
 function softSprite(d, w, h, stops) { return sprite(w, h, w / 2, h / 2, d, x => { x.scale(1, h / w); x.fillStyle = radial(x, 0, 0, w / 2, stops); x.beginPath(); x.arc(0, 0, w / 2, 0, TAU); x.fill(); }); }
 
-// ---- wet caps: ONE path per cap. The underside is a chain of cubic curves that meet with equal tangents, so there is no corner anywhere:
-// gentle waves, wide concave roots, stems that taper and swell into a long teardrop bulb, neighbours that melt together at the root
-const CT = 18, CR = CT / 2, CM = 4, CGH = CT + 46; // band thickness, end radius, margin, gradient height
-const KA = 0.56; // quarter-ellipse handle
-let capG = null, edgeG = null;
-function under(rnd, from, to) { // the underside from x = to (right) to x = from (left); every node has a horizontal or vertical tangent
-  const cmds = [], drips = [], holes = []; let x = to, v = 0, maxY = CT; // (x, CT + v) is the node we stand on, heading left
-  const wave = (nx, nv) => { const k = (x - nx) * 0.4; cmds.push([x - k, CT + v, nx + k, CT + nv, nx, CT + nv]); x = nx; v = nv; };
-  const down = (x0, y0, x1, y1) => { const h = (y1 - y0) * 0.5; return [x0, y0 + h, x1, y1 - h, x1, y1]; }; // vertical tangent at both ends
-  while (x - from > 3) {
-    const T = 8 + Math.pow(rnd(), 1.25) * 44, a = 3.4 + rnd() * 2.4, rb = a + 2.4 + rnd() * 3.8, fxR = 4.5 + rnd() * 6, fxL = 4.5 + rnd() * 6, room = x - from, need = fxR + fxL + 2 * (T < 19 ? rb : a) + 2;
-    if (room < need + 3 || rnd() < 0.14) { // a stretch with only a gentle wave
-      const nx = room < need + 18 ? from : x - (8 + rnd() * 30); wave(nx, nx <= from ? 0 : rnd() * 2); continue;
-    }
-    const rbY = rb * (1.45 + rnd() * 0.6); let vt = Math.min(rnd() * 3.2, 4 + v);
-    let cx, tip, yb;
-    if (T < 19) { // a short fat bump: the root flows straight into the bulb
-      cx = x - fxR - rb; yb = Math.max(CT + v + T - rbY, CT + v + 4); tip = yb + rbY;
-      cmds.push([x - KA * fxR, CT + v, cx + rb, yb - KA * (yb - CT - v), cx + rb, yb]);
-      cmds.push([cx + rb, yb + 0.5523 * rbY, cx + 0.5523 * rb, tip, cx, tip], [cx - 0.5523 * rb, tip, cx - rb, yb + 0.5523 * rbY, cx - rb, yb]);
-      cmds.push([cx - rb, yb - KA * (yb - CT - vt), cx - rb - (1 - KA) * fxL, CT + vt, cx - rb - fxL, CT + vt]);
-      x = cx - rb - fxL;
-    } else {
-      cx = x - fxR - a; const fyR = 5 + rnd() * 4.5, vt2 = Math.min(vt, fyR + v - 3.5), fyL = fyR + v - vt2, ys = CT + v + fyR;
-      yb = Math.max(CT + v + T - rbY, ys + 3); tip = yb + rbY;
-      const long = yb - ys > 11, ym = ys + (yb - ys) * (0.32 + rnd() * 0.18), a2 = a * (long ? 0.62 + rnd() * 0.2 : 1);
-      cmds.push([x - KA * fxR, CT + v, cx + a, ys - KA * fyR, cx + a, ys]); // wide concave root, right
-      if (long) { cmds.push(down(cx + a, ys, cx + a2, ym)); cmds.push(down(cx + a2, ym, cx + rb, yb)); } else cmds.push(down(cx + a, ys, cx + rb, yb)); // stem tapers, then swells into the bulb
-      cmds.push([cx + rb, yb + 0.5523 * rbY, cx + 0.5523 * rb, tip, cx, tip], [cx - 0.5523 * rb, tip, cx - rb, yb + 0.5523 * rbY, cx - rb, yb]); // round teardrop bottom
-      if (long) { cmds.push(down(cx - rb, yb, cx - a2, ym)); cmds.push(down(cx - a2, ym, cx - a, ys)); } else cmds.push(down(cx - rb, yb, cx - a, ys));
-      cmds.push([cx - a, ys - KA * fyL, cx - a - (1 - KA) * fxL, ys - fyL, cx - a - fxL, ys - fyL]); // wide concave root, left
-      x = cx - a - fxL; vt = vt2;
-    }
-    drips.push({ cx, tip, yb, rb, g: rnd() < 0.2 }); maxY = Math.max(maxY, tip);
-    if (rnd() < 0.13) holes.push([cx + a + fxR * 0.45, CT - 7.5, 1.5 + rnd() * 0.8, 2.1 + rnd() * 0.9]);
-    v = vt;
+// ---- wet caps, built the way the picture builds them: plain shapes (a rounded band, and every so often a stem with a circle at its end), melted by its
+// "goo" filter (blur, then alpha = 22 a - 9). No canvas filter: the shapes are drawn in white, the alpha is blurred with three box passes, thresholded and
+// tinted with the picture's wet gradient. Units are the picture's pixels / 3. A cap is built before it comes on screen, one per frame at most.
+const CT = 18, CR = CT / 2, CM = 4, ST = CT - 10, SIG = 3; // band thickness, its end radius, margin, where stems start, the blur's sigma
+const WET0 = '#ff3b46', WET1 = '#b00424';
+let sA = new Float32Array(1), sB = new Float32Array(1), sC = new Float64Array(1), sI = new Uint8ClampedArray(4); // the blur's scratch arrays, reused
+function box(src, dst, W, H, r) { // one box blur, horizontal and vertical, zero outside
+  const inv = 1 / (2 * r + 1);
+  for (let y = 0; y < H; y++) {
+    const o = y * W; let t = 0; for (let i = 0; i <= r && i < W; i++) t += src[o + i];
+    for (let x = 0; x < W; x++) { dst[o + x] = t; t += (x + r + 1 < W ? src[o + x + r + 1] : 0) - (x - r >= 0 ? src[o + x - r] : 0); }
   }
-  if (x > from || v) wave(from, 0);
-  return { cmds, drips, holes, from, to, maxY };
+  for (let x = 0; x < W; x++) { let t = 0; for (let i = 0; i <= r && i < H; i++) t += dst[i * W + x]; sC[x] = t; }
+  for (let y = 0; y < H; y++) {
+    const o = y * W, a = y + r + 1 < H ? (y + r + 1) * W : -1, b = y - r >= 0 ? (y - r) * W : -1;
+    for (let x = 0; x < W; x++) { src[o + x] = sC[x] * inv * inv; sC[x] += (a >= 0 ? dst[a + x] : 0) - (b >= 0 ? dst[b + x] : 0); }
+  }
 }
-function capPath(x, w, U, roundL, roundR, ext = 0) {
-  x.beginPath(); x.moveTo(roundL ? CR : -ext, 0); x.lineTo(roundR ? w - CR : w + ext, 0);
-  if (roundR) x.arc(w - CR, CR, CR, -PI / 2, PI / 2); else x.lineTo(w + ext, CT);
-  x.lineTo(U.to, CT);
-  for (const c of U.cmds) x.bezierCurveTo(c[0], c[1], c[2], c[3], c[4], c[5]);
-  x.lineTo(roundL ? CR : -ext, CT);
-  if (roundL) x.arc(CR, CR, CR, PI / 2, PI * 1.5);
-  x.closePath();
+function paint(W, H, d, w, st, rl, rr, ext) { // the plain shapes as 0/1 coverage, written straight into the array (the blur takes care of the edges)
+  const o = CM * d, row = (y, xa, xb) => { xa = Math.max(0, Math.round(xa)); xb = Math.min(W, Math.round(xb)); if (y >= 0 && y < H && xb > xa) sA.fill(1, y * W + xa, y * W + xb); };
+  const rect = (x0, y0, x1, y1) => { for (let y = Math.round(y0 * d + o), e = Math.round(y1 * d + o); y < e; y++) row(y, x0 * d + o, x1 * d + o); };
+  const disc = (cx, cy, r) => { cx = cx * d + o; cy = cy * d + o; r *= d; for (let y = Math.floor(cy - r); y <= Math.ceil(cy + r); y++) { const h = Math.sqrt(Math.max(0, r * r - (y + 0.5 - cy) * (y + 0.5 - cy))); row(y, cx - h, cx + h); } };
+  rect(rl ? CR : -ext, 0, rr ? w - CR : w + ext, CT);
+  if (rl) disc(CR, CR, CR); if (rr) disc(w - CR, CR, CR);
+  for (const m of st) { rect(m.x - m.r * 0.62, ST, m.x + m.r * 0.62, ST + m.l); disc(m.x, ST + m.l + 1.33, m.r); }
 }
-function paintCap(x, w, U, roundL, roundR, ext = 0) {
-  capPath(x, w, U, roundL, roundR, ext); x.fillStyle = capG; x.fill();
-  if (U.holes.length) { x.globalCompositeOperation = 'destination-out'; for (const h of U.holes) { x.beginPath(); x.ellipse(h[0], h[1], h[2], h[3], 0, 0, TAU); x.fill(); } x.globalCompositeOperation = 'source-over'; }
-  capPath(x, w, U, roundL, roundR, ext); x.save(); x.clip();
-  x.strokeStyle = edgeG; x.lineWidth = 6; x.stroke(); // soft darker lower edge
-  x.lineCap = 'round'; x.strokeStyle = 'rgba(255,126,132,.2)'; x.lineWidth = 2.4; x.beginPath();
-  for (const d of U.drips) { x.moveTo(d.cx - 0.4, CT - 4); x.lineTo(d.cx - 0.4, d.yb - d.rb * 0.2); } x.stroke(); // a lighter core in every drip
-  x.fillStyle = 'rgba(255,196,192,.62)'; x.beginPath(); for (const d of U.drips) { x.moveTo(d.cx - d.rb * 0.3 + 1.1, d.yb - d.rb * 0.2); x.ellipse(d.cx - d.rb * 0.3, d.yb - d.rb * 0.2, 1.1, 1.9, 0.3, 0, TAU); } x.fill(); // a wet glint on every bulb
-  x.restore();
-  x.strokeStyle = 'rgba(255,157,138,.85)'; x.lineWidth = 2.2; x.beginPath(); x.moveTo(roundL ? CR + 1 : -ext, 5); x.lineTo(roundR ? w - CR - 1 : w + ext, 5); x.stroke();
+function need(n, W) { if (sA.length < n) { sA = new Float32Array(n); sB = new Float32Array(n); sI = new Uint8ClampedArray(4 * n); } if (sC.length < W) sC = new Float64Array(W); }
+function goo(W, H, d, w, st, rl, rr, ext) { // the melted, tinted cap as a canvas
+  const n = W * H, r = Math.max(1, Math.round(SIG * d - 0.5));
+  need(n, W);
+  sA.fill(0, 0, n); paint(W, H, d, w, st, rl, rr, ext);
+  for (let k = 0; k < 3; k++) box(sA, sB, W, H, r);
+  const px = new Uint8ClampedArray(sI.buffer, 0, 4 * n), im = new ImageData(px, W, H); // alpha = 22 a - 9 (the colour is replaced below)
+  for (let i = 0; i < n; i++) { const v = 22 * sA[i] - 9; px[4 * i + 3] = v <= 0 ? 0 : v >= 1 ? 255 : (v * 255) | 0; }
+  const c = mk(W, H), x = c.getContext('2d'); x.putImageData(im, 0, 0);
+  const q = 8, tint = mk(W / q, H / q), t = tint.getContext('2d'); // the picture's per-shape gradient, softened by drawing it small
+  t.fillStyle = '#d0142f'; t.fillRect(0, 0, tint.width, tint.height); t.setTransform(d / q, 0, 0, d / q, CM * d / q, CM * d / q);
+  shapes(t, (y0, y1) => { const gr = t.createLinearGradient(0, y0, 0, y1); gr.addColorStop(0, WET0); gr.addColorStop(1, WET1); return gr; }, w, st, rl, rr, ext);
+  x.globalCompositeOperation = 'source-in'; x.drawImage(tint, 0, 0, W, H); x.globalCompositeOperation = 'source-over';
+  return c;
 }
-const caps = Array.from({ length: 12 }, () => ({ c: null, drips: [], w: 0, gen: -1 }));
-function ensureCap(i, w) {
-  const k = caps[i], rw = Math.round(w);
-  if (k.gen === gen && k.w === rw) return k;
-  const rnd = rng((i * 7919 + rw * 104729) | 0), U = under(rnd, CR, rw - CR);
-  const d = spr.capD, cw = (rw + 2 * CM) * d, ch = (U.maxY + 2 * CM) * d;
-  if (!k.c || k.c.width !== Math.ceil(cw) || k.c.height !== Math.ceil(ch)) k.c = mk(cw, ch);
-  const x = k.c.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, k.c.width, k.c.height); x.setTransform(d, 0, 0, d, CM * d, CM * d);
-  paintCap(x, rw, U, true, true);
-  k.w = rw; k.gen = gen; k.drips = U.drips; k.d = d; return k;
+function stems(rnd, from, to) { const o = []; for (let x = from; x < to; x += 11.3 + rnd() * 15.3) o.push({ x, l: 6.7 + rnd() * 40, r: 3.7 + rnd() * 4.3, g: rnd() < 0.17 }); return o; } // 34..80 px apart, 20..140 long, r 11..24 (picture px / 3)
+const stemBottom = m => ST + m.l + 1.33 + m.r;
+function shapes(x, fill, w, st, rl, rr, ext) { // the band (a stretch of it may run past both ends), the stems, the circles
+  x.fillStyle = fill(0, CT); x.beginPath(); x.roundRect(rl ? 0 : -ext, 0, w + (rl ? 0 : ext) + (rr ? 0 : ext), CT, [rl ? CR : 0, rr ? CR : 0, rr ? CR : 0, rl ? CR : 0]); x.fill();
+  for (const m of st) {
+    const cy = ST + m.l + 1.33;
+    x.fillStyle = fill(ST, ST + m.l); x.beginPath(); x.roundRect(m.x - m.r * 0.62, ST, m.r * 1.24, m.l, m.r * 0.6); x.fill();
+    x.fillStyle = fill(cy - m.r, cy + m.r); x.beginPath(); x.arc(m.x, cy, m.r, 0, TAU); x.fill();
+  }
 }
-// the start pillar grows while waiting: pieces fixed to the world plus an end piece
-const PW = 52, PAD = 4, EW = 64, NV = 12, SH = 78; // piece width, margin, end piece width, variants, strip height
-function buildPieces(d) {
-  const rnd = rng(4242), cell = PW + 2 * PAD, strip = mk(cell * NV * d, (SH + 2 * CM) * d), x = strip.getContext('2d');
+function highlight(c, d, x0, x1) { const x = c.getContext('2d'); x.setTransform(d, 0, 0, d, CM * d, CM * d); x.strokeStyle = 'rgba(255,157,138,.85)'; x.lineWidth = 2.2; x.lineCap = 'round'; x.beginPath(); x.moveTo(x0, 5); x.lineTo(x1, 5); x.stroke(); }
+const caps = Array.from({ length: 12 }, () => ({ c: null, drips: [], w: 0, gen: -1, d: 1 }));
+const capD2 = d => Math.min(d, 2.6), capD = () => capD2(spr.capD); // the melting runs at most at 2.6 pixels per unit: it is the costly part
+function buildCap(i, rw) {
+  const rnd = rng((i * 7919 + rw * 104729) | 0), d = capD(), st = stems(rnd, 13.3, rw - 10), bot = Math.max(CT, ...st.map(stemBottom));
+  const c = goo(Math.ceil((rw + 2 * CM) * d), Math.ceil((bot + 2 * CM) * d), d, rw, st, true, true, 0);
+  highlight(c, d, CR + 1, rw - CR - 1);
+  const k = caps[i]; k.c = c; k.w = rw; k.gen = gen; k.d = d; k.drips = st.map(m => ({ cx: m.x, tip: stemBottom(m), rb: m.r, g: m.g }));
+}
+const capReady = (i, rw) => caps[i].gen === gen && caps[i].w === rw;
+// the start pillar grows while waiting: pieces fixed to the world (stems stay clear of their edges, so any two fit), plus an end piece
+const PW = 80, PAD = 4, EW = 72, NV = 12, SH = 76, GUARD = 12, SM = 13; // piece width, margin, end piece width, variants, strip height, guard for the blur, stems' distance to a piece edge
+function buildPieces(spd) {
+  const d = capD2(spd), rnd = rng(4242), cell = PW + 2 * PAD, strip = mk(cell * NV * d, (SH + 2 * CM) * d), sx = strip.getContext('2d'), wk = PW + 2 * GUARD;
   for (let i = 0; i < NV; i++) { // variant 0 stays flat: it fills the last stretch before the end piece
-    x.setTransform(d, 0, 0, d, (i * cell) * d, CM * d);
-    paintCap(x, cell, i ? under(rnd, PAD + 2, PAD + PW - 2) : { cmds: [], drips: [], holes: [], to: cell, from: 0 }, false, false);
+    const st = i ? stems(rnd, GUARD + SM, GUARD + PW - SM) : [], c = goo(Math.ceil((wk + 2 * CM) * d), Math.ceil((SH + 2 * CM) * d), d, wk, st, false, false, 60);
+    highlight(c, d, -60, wk + 60);
+    sx.drawImage(c, (GUARD - PAD + CM) * d, 0, cell * d, c.height, i * cell * d, 0, cell * d, c.height);
   }
-  const end = mk((EW + 2 * CM) * d, (SH + 2 * CM) * d), y = end.getContext('2d');
-  y.setTransform(d, 0, 0, d, CM * d, CM * d); paintCap(y, EW, under(rng(77), 0, EW - CR), false, true, 8);
+  const st = stems(rnd, GUARD + SM, GUARD + EW - CR - 6), w = GUARD + EW, c = goo(Math.ceil((w + 2 * CM) * d), Math.ceil((SH + 2 * CM) * d), d, w, st, false, true, 60);
+  highlight(c, d, -60, w - CR - 1);
+  const end = mk((EW + 2 * CM) * d, c.height); end.getContext('2d').drawImage(c, (GUARD - CM + CM) * d, 0, end.width, c.height, 0, 0, end.width, c.height);
   return { strip, end, cell, d };
 }
 
@@ -198,8 +190,8 @@ function buildPieces(d) {
 const PG = 1300, WP = 2100; // the picture's ground line, and the tile width, in picture units
 function buildLayers() {
   const { W, H, dpr, ps0, baseY } = V, d = dpr * ps0 * 0.7, bottom = PG + (H - baseY) / (ps0 * 0.8) + 60, ext = 6 / d;
-  const mkL = (top, f, draw) => {
-    const c = mk((WP + ext) * d, (bottom - top) * d), x = c.getContext('2d'); x.setTransform(d, 0, 0, d, 0, -top * d); draw(x, 0); draw(x, WP);
+  const mkL = (top, f, draw, h = bottom - top) => {
+    const c = mk((WP + ext) * d, h * d), x = c.getContext('2d'); x.setTransform(d, 0, 0, d, 0, -top * d); draw(x, 0); draw(x, WP);
     return { c, d, top, f };
   };
   const arches = (seed, y, w, col, alpha) => {
@@ -215,7 +207,7 @@ function buildLayers() {
     mkL(1110, 0.17, arches(2, 1130, 86, '#a41a33', 0.92)), // lighter and redder than the pillars, so nobody takes them for ground
     mkL(1270, 0.3, hill(1350, 40, 3, 6, 3, '#460716')),
   ];
-  const mt = (top, f, draw, drift) => { const L = mkL(top, f, draw); L.drift = drift; return L; };
+  const mt = (top, f, draw, drift) => { const L = mkL(top, f, draw, 1040); L.drift = drift; return L; }; // the motes only live between y 300 and 1300: no need for a tile down to the bottom
   layers.motes = [mt(290, 0.42, motes(3, 64, 0.75, 0.8), 0), mt(290, 0.7, motes(5, 34, 1.5, 0.75), 1)];
   // moon: halo and disc as sprites
   const md = dpr * ps0;
@@ -234,26 +226,24 @@ function layout() {
   V.scale0 = Math.min(V.W / 360, V.H / 400); V.ps0 = V.scale0 / 3;
   const fs = clamp(Math.min(V.W * 0.139, V.H * 0.095), 28, 84);
   st.setProperty('--fs', fs + 'px'); st.setProperty('--gy', V.baseY + 'px'); st.setProperty('--hy', (land ? V.H * 0.165 : 62 * V.scale0 + 16) + 'px');
-  skyG = g.createLinearGradient(0, 0, 0, V.H);
-  for (const [o, c] of [[0, '#1b0410'], [0.34, '#5a0a22'], [0.56, '#c4213a'], [0.72, '#ff6a4d'], [1, '#ff6a4d']]) skyG.addColorStop(o, c);
-  bodyG = g.createLinearGradient(0, 0, 0, 640 / 3 * 1.0); bodyG.addColorStop(0, '#3d0818'); bodyG.addColorStop(0.5, '#250612'); bodyG.addColorStop(1, '#190409');
-  bleedG = g.createLinearGradient(0, 0, 0, 34); bleedG.addColorStop(0, 'rgba(196,16,44,.34)'); bleedG.addColorStop(1, 'rgba(196,16,44,0)');
+  skyG = mk((V.W + 24) * V.dpr, (V.H + 24) * V.dpr); { const x = skyG.getContext('2d'), q = x.createLinearGradient(0, 12 * V.dpr, 0, (V.H + 12) * V.dpr); // the sky is painted once, then blitted
+    for (const [o, c] of [[0, '#1b0410'], [0.34, '#5a0a22'], [0.56, '#c4213a'], [0.72, '#ff6a4d'], [1, '#ff6a4d']]) q.addColorStop(o, c); x.fillStyle = q; x.fillRect(0, 0, skyG.width, skyG.height); }
+  bodyG = g.createLinearGradient(0, 0, 0, 640 / 3 * 1.0); bodyG.addColorStop(0, '#3a0716'); bodyG.addColorStop(0.5, '#170309'); bodyG.addColorStop(1, '#0c0206'); // the picture's slab: nearly black
+  bleedG = g.createLinearGradient(0, 0, 0, 34); bleedG.addColorStop(0, 'rgba(196,16,44,.2)'); bleedG.addColorStop(1, 'rgba(196,16,44,0)');
   const d = Math.min(V.dpr * V.scale0, 4);
-  capG = g.createLinearGradient(0, 0, 0, CGH); capG.addColorStop(0, '#fa3640'); capG.addColorStop(0.1, '#ee2e3e'); capG.addColorStop(CT / CGH, '#dc253b'); capG.addColorStop(1, '#bf0b2b');
-  edgeG = g.createLinearGradient(0, 0, 0, CT + 10); edgeG.addColorStop(0, 'rgba(120,0,28,0)'); edgeG.addColorStop((CT - 9) / (CT + 10), 'rgba(120,0,28,0)'); edgeG.addColorStop((CT + 1) / (CT + 10), 'rgba(120,0,28,.22)'); edgeG.addColorStop(1, 'rgba(120,0,28,.27)');
   mg = radial(g, -3, -30, 58, [[0, '#ff6e68'], [0.34, '#f3193b'], [1, '#bd0b28']], -10, -42, 2); // one gradient for body and limbs: they are one silhouette
-  rimG = g.createLinearGradient(25, -50, -22, -10); rimG.addColorStop(0, 'rgba(255,228,208,.95)'); rimG.addColorStop(0.5, 'rgba(255,170,150,.3)'); rimG.addColorStop(1, 'rgba(255,140,120,.1)'); // warm rim, strongest on the moon side
+  rimG = radial(g, 18, -48, 38, [[0, 'rgba(255,228,208,.85)'], [0.45, 'rgba(255,190,170,.3)'], [1, 'rgba(255,170,150,0)']]); // warm rim, strongest on the moon side
   lightG = radial(g, 8, -4, 38, [[0, 'rgba(255,70,80,.5)'], [1, 'rgba(255,70,80,0)']]);
   sideG = g.createLinearGradient(4, 0, 34, 0); sideG.addColorStop(0, 'rgba(255,200,176,0)'); sideG.addColorStop(0.55, 'rgba(255,200,176,.26)'); sideG.addColorStop(1, 'rgba(255,200,176,0)');
-  gapG = g.createLinearGradient(0, 0, 0, 260); for (const [o, c] of [[0, 'rgba(16,1,7,0)'], [0.05, 'rgba(14,1,6,.5)'], [0.16, 'rgba(10,1,5,.84)'], [0.4, 'rgba(6,0,3,.97)'], [1, 'rgba(4,0,2,1)']]) gapG.addColorStop(o, c);
-  edgeLG = g.createLinearGradient(0, 11, 0, 161); for (const [o, c] of [[0, 'rgba(255,138,122,.3)'], [0.45, 'rgba(255,110,100,.12)'], [1, 'rgba(255,110,100,0)']]) edgeLG.addColorStop(o, c);
+  gapG = g.createLinearGradient(0, 0, 0, 300); for (const [o, c] of [[0, 'rgba(120,10,34,0)'], [0.12, 'rgba(150,12,38,.22)'], [0.45, 'rgba(214,22,52,.62)'], [1, 'rgba(255,46,64,.96)']]) gapG.addColorStop(o, c); // a deep pool glowing up
+  edgeLG = g.createLinearGradient(0, 11, 0, 300); for (const [o, c] of [[0, 'rgba(255,90,96,.14)'], [0.5, 'rgba(255,70,84,.26)'], [1, 'rgba(255,70,84,.5)']]) edgeLG.addColorStop(o, c); // the glow touches the pillars' edges
   const pd = d * 1.15;
   spr = {
     capD: d, drop: dropSprite(pd), token: tokenSprite(pd),
     glow: softSprite(d * 0.6, 150, 150, [[0, 'rgba(255,104,96,.62)'], [0.45, 'rgba(255,64,76,.27)'], [1, 'rgba(255,64,76,0)']]),
     shadow: softSprite(d, 60, 16, [[0, 'rgba(48,0,12,.62)'], [0.6, 'rgba(48,0,12,.3)'], [1, 'rgba(48,0,12,0)']]),
     flash: softSprite(d * 0.6, 80, 80, [[0, 'rgba(255,236,214,.9)'], [0.4, 'rgba(255,200,170,.35)'], [1, 'rgba(255,200,170,0)']]),
-    pieces: buildPieces(d),
+    pieces: (need(Math.ceil(530 * capD2(d)) * Math.ceil(80 * capD2(d)), Math.ceil(530 * capD2(d))), buildPieces(d)), // the blur's arrays are sized once for a wide cap
   };
   gen++; buildLayers(); needRender = true;
 }
@@ -266,7 +256,7 @@ function spawn(kind, x, y, vx, vy, life, size, col = 0, grav = 900, cl = 0, vr =
   if (np >= NP) return;
   const i = np++; FX.kind[i] = kind; FX.x[i] = x; FX.y[i] = y; FX.vx[i] = vx; FX.vy[i] = vy; FX.life[i] = FX.max[i] = life; FX.size[i] = size; FX.col[i] = col; FX.grav[i] = grav; FX.cl[i] = cl; FX.rot[i] = Math.random() * TAU; FX.vr[i] = vr;
 }
-const STEP_UP = 24, ARM_R = 27.7; // the rules' step height; how far the drawn mascot reaches to the side (arm tips)
+const STEP_UP = 24, ARM_L = 12.6; // the rules' step height; the arms' length
 let yo = 0, yoP = 0, MLIM = 99; // drawn height offset while he scrambles up a ledge (this step, the step before); distance to a wall on the right
 const few = n => (RM ? Math.max(1, Math.round(n * 0.3)) : n);
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -306,7 +296,7 @@ function drawFx(x, front) {
     else if (k === D_RING) { const u = 1 - f; x.globalAlpha = f * 0.85; x.strokeStyle = COL[FX.col[i]]; x.lineWidth = 0.5 + 1.8 * f; x.beginPath(); x.arc(px, py, s * (0.25 + 0.75 * (1 - f * f)), 0, TAU); x.stroke(); x.globalAlpha = 1; void u; }
     else if (k === D_SPARK) { const a = Math.min(1, f * 4), r = s * (0.5 + f * 0.5); x.globalAlpha = a; x.fillStyle = COL[FX.col[i]]; x.beginPath(); x.moveTo(px, py - r); x.quadraticCurveTo(px, py, px + r * 0.6, py); x.quadraticCurveTo(px, py, px, py + r); x.quadraticCurveTo(px, py, px - r * 0.6, py); x.quadraticCurveTo(px, py, px, py - r); x.fill(); x.globalAlpha = 1; }
     else if (k === D_STAIN) { x.globalAlpha = Math.min(1, f * 2.5); x.fillStyle = COL[FX.col[i]]; x.beginPath(); x.ellipse(px, py + 4.2, s * 1.6, s * 0.55 * (0.4 + 0.6 * f), 0, 0, TAU); x.fill(); x.globalAlpha = 1; }
-    else if (k === D_TEXT) { if (spr.plus) { const u = 1 - f; put(x, spr.plus, px, py, Math.min(1, u * 9) * (f < 0.4 ? f / 0.4 : 1)); } }
+    else if (k === D_TEXT) { if (spr.plus) { const u = 1 - f; put(x, spr.plus, px, py, Math.min(1, u * 12) * (f < 0.5 ? f / 0.5 : 1)); } }
     else if (k === D_FLASH) { const r = s * (1.3 - f * 0.5); x.globalAlpha = f; x.drawImage(spr.flash.c, px - r, py - r, r * 2, r * 2); x.globalAlpha = 1; }
   }
 }
@@ -352,7 +342,7 @@ function drawTrail(x, ix, iy, grounded, dt) {
     for (let q = 1; q < TB; q++) { const cx = o[2 * q], cy = o[2 * q + 1]; o[2 * q] = 0.25 * px + 0.5 * cx + 0.25 * o[2 * q + 2]; o[2 * q + 1] = 0.25 * py + 0.5 * cy + 0.25 * o[2 * q + 3]; px = cx; py = cy; }
   }
   if (wob) for (let q = TB; q >= 2; q--) { const dx = o[2 * q] - o[2 * q - 2], dy = o[2 * q + 1] - o[2 * q - 1], l = Math.hypot(dx, dy) || 1, f = Math.sin(anim * 10 - q * 1.1) * wob * Math.min(1, q / 5); o[2 * q] -= dy / l * f; o[2 * q + 1] += dx / l * f; }
-  const hw = q => { const u = q / (TM + 0.4); return w0 * 0.5 * Math.pow(1 - Math.pow(u, 2.2), 0.7) * (1 + 0.2 * air * Math.sin(q * 1.7 - anim * 7)); }; // thick at the body, thinner, a little lumpy
+  const hw = q => { const u = q / (TM + 0.4), e = 0.3 + 0.7 * Math.sin(Math.min(1, u / 0.34) * PI / 2); return w0 * 0.5 * e * (air * Math.pow(1 - Math.pow(u, 2.4), 0.7) + (1 - air) * (0.62 + 0.38 * Math.pow(1 - Math.pow(u, 2.4), 0.7))) * (1 + 0.26 * air * Math.sin(q * 1.9 - anim * 7)); }; // narrow where it leaves the body, then thick and wavy, then it thins out into blobs
   for (let q = 0; q <= TM; q++) {
     const a = Math.max(0, q - 1), b = Math.min(TM, q + 1); let dx = o[2 * b] - o[2 * a], dy = o[2 * b + 1] - o[2 * a + 1]; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
     const w = hw(q); TL[2 * q] = o[2 * q] - dy * w; TL[2 * q + 1] = o[2 * q + 1] + dx * w; TR[2 * q] = o[2 * q] + dy * w; TR[2 * q + 1] = o[2 * q + 1] - dx * w;
@@ -401,7 +391,7 @@ function updateMascot(dt, S) {
   let tn, tf;
   if (m.wl > 0.5) { tn = PI - 1.5 + Math.sin(t * 26) * 0.3; tf = -(PI - 0.4) + Math.sin(t * 26 + 1) * 0.12; }
   else if (m.lf > 0.35) { tn = PI - 0.85 + Math.sin(t * 30) * 0.1; tf = -(PI - 0.85) + Math.sin(t * 30 + 1) * 0.1; } // up over the edge: arms up
-  else if (gr) { tn = 0.5 + 0.55 * s; tf = -0.5 - 0.55 * s; }
+  else if (gr) { tn = 0.46 + 0.5 * s; tf = -0.46 - 0.5 * s; }
   else if (vy > 0) { tn = PI - 0.72 + Math.sin(t * 20) * 0.08; tf = -(PI - 0.72) + Math.sin(t * 20 + 1) * 0.08; }
   else { const w = Math.sin(t * 34) * 0.36; tn = PI - 1.05 + w; tf = -(PI - 1.05) - w; }
   const f = Math.min(1, dt * (m.lf > 0.35 ? 40 : 22)); m.aN += (tn - m.aN) * f; m.aF += (tf - m.aF) * f;
@@ -433,7 +423,7 @@ function drawMascot(x, ix, iy, S) {
   const stretch = vy > 0 ? 0.1 * clamp(vy / 560, 0, 1) : 0.06 * clamp(-vy / 900, 0, 1);
   const lf = m.lf, sy = (1 + stretch) * (1 - clamp(m.sq, -0.3, 0.4)) * (1 + 0.08 * wl) * (1 - 0.1 * lf), sx0 = clamp(1 / sy, 0.8, 1.32);
   // a wall on the right: he is squeezed flat so that his right side ends exactly at the wall, never inside it
-  const sx = Math.max(Math.min(sx0, MLIM / ARM_R), sx0 * 0.6), shift = Math.max(0, ARM_R * sx - MLIM);
+  const R = Math.max(27.7, 22.6 - Math.sin(m.aF) * ARM_L + 4.1), sx = Math.max(Math.min(sx0, MLIM / R), sx0 * 0.6), shift = Math.max(0, R * sx - MLIM); // R: how far he reaches to the right
   x.save(); x.translate(ix - shift, -iy); x.rotate(m.lean * (1 - wl)); x.scale(sx, sy);
   const bob = gr ? -Math.abs(s) * 1.5 : 0; x.translate(0, bob);
   const sil = new Path2D(BODYP); // body, legs and arms are ONE silhouette: one fill, one gradient, no outline between the parts
@@ -445,10 +435,10 @@ function drawMascot(x, ix, iy, S) {
   }
   const arm = [0, 0, 0, 0];
   for (let i = 0; i < 2; i++) { // arms grow out of the sides and hang like sausages, no joint
-    const px = i ? 22.6 : -22.6, ang = i ? m.aF : m.aN, L = 18, ex = px - Math.sin(ang) * L, ey = -31 + Math.cos(ang) * L;
+    const px = i ? 22.6 : -22.6, ang = i ? m.aF : m.aN, L = ARM_L, ex = px - Math.sin(ang) * L, ey = -31 + Math.cos(ang) * L;
     limb(sil, px, -31, 5.1, ex, ey, 4.1); arm[2 * i] = (px * 2 + ex) / 3; arm[2 * i + 1] = (-31 * 2 + ey) / 3;
   }
-  x.lineJoin = 'round'; x.strokeStyle = rimG; x.lineWidth = 2.8; x.stroke(sil); // thin warm rim light, outside the silhouette: strongest on the moon side
+  x.lineJoin = 'round'; x.strokeStyle = rimG; x.lineWidth = 1.8; x.stroke(sil); // thin warm rim light, outside the silhouette: strongest on the moon side
   x.fillStyle = mg; x.fill(sil);
   x.save(); x.clip(sil);
   x.fillStyle = lightG; x.fillRect(-45, -60, 90, 62); x.fillStyle = sideG; x.fillRect(0, -60, 45, 62); // light bounced up from the ground, and light from the moon
@@ -504,7 +494,7 @@ function render(alpha, dt) {
   const camY = V.camY, px = V.px, baseY = V.baseY;
   const shx = shake > 0.05 ? (Math.random() - 0.5) * 2 * shake : 0, shy = shake > 0.05 ? (Math.random() - 0.5) * 2 * shake : 0;
   g.setTransform(dpr, 0, 0, dpr, shx * dpr, shy * dpr);
-  g.fillStyle = skyG; g.fillRect(-12, -12, W + 24, H + 24);
+  g.drawImage(skyG, -12, -12, W + 24, H + 24);
   // moon with halo: almost still
   const mxp = W * 0.648 - ix * 0.0006 * sc, myp = baseY - 500 * ps + camY * sc * 0.01;
   g.drawImage(moon.halo.c, mxp - 620 * ps, myp - 620 * ps, 1240 * ps, 1240 * ps);
@@ -541,12 +531,13 @@ function render(alpha, dt) {
     if (x0 > vl - 20) g.arcTo(a, 3, a + 11, 3, 11);
     g.arcTo(x1, 3, x1, 14, 11); g.lineTo(x1, vb + top); g.fill();
     g.fillStyle = bleedG; g.fillRect(a, 12, x1 - a, 34);
-    g.fillStyle = edgeLG; g.fillRect(x1 - 2.2, 11, 2.2, 150); if (x0 > vl - 20) g.fillRect(x0, 11, 2.2, 150); // a faint light on the inner edges
+    g.fillStyle = edgeLG; g.fillRect(x1 - 2.2, 11, 2.2, 290); if (x0 > vl - 20) g.fillRect(x0, 11, 2.2, 290); // a faint light on the inner edges
     g.translate(0, top);
     if (x1 - x0 > 900) drawStartCap(x0, x1, top, vl, vr);
     else {
-      const k = ensureCap(i, x1 - x0); g.drawImage(k.c, x0 - CM, -top - CM, k.c.width / k.d, k.c.height / k.d);
-      for (const q of GR) if (q.i === i && Math.abs(q.w - (x1 - x0)) < 1.5) drawGrow(q, x0, top);
+      const k = caps[i], rw = Math.round(x1 - x0);
+      if (capReady(i, rw)) { g.drawImage(k.c, x0 - CM, -top - CM, k.c.width / k.d, k.c.height / k.d); for (const q of GR) if (q.i === i && Math.abs(q.w - (x1 - x0)) < 1.5) drawGrow(q, x0, top); }
+      else { g.fillStyle = '#e8263c'; g.beginPath(); g.roundRect(x0, -top, x1 - x0, CT, CR); g.fill(); } // not built yet (a frame or two after a restart)
     }
   }
   if (WALL.has) for (let i = 0; i < 12; i++) { // the wet streak the wall hit left on the pillar's side
@@ -651,7 +642,7 @@ function onEvents(ev) {
     streak = now - streakAt < 1500 ? streak + 1 : 0; streakAt = now; sfx.collect(streak);
     spawn(D_RING, ix, iy, 0, 0, 0.42, 26, 4); spawn(D_FLASH, ix, iy, 0, 0, 0.26, 22);
     if (!spr.plus && document.fonts?.check?.('800 16px Geist')) spr.plus = plusSprite(spr.capD * 1.15);
-    spawn(D_TEXT, ix, Math.max(iy + 14, S[3] + 66), 0, RM ? 0 : 38, 0.85, 1, 0, 0); // rises from the item, clear of his face
+    spawn(D_TEXT, ix, Math.max(iy + 14, S[3] + 66), 0, RM ? 0 : 42, 0.55, 1, 0, 0); // rises from the item, clear of his face
     for (let i = 0, n = few(4); i < n; i++) { const a = Math.random() * TAU; spawn(D_SPARK, ix + Math.cos(a) * 12, iy + Math.sin(a) * 12, Math.cos(a) * 110, Math.sin(a) * 110, rnd(0.3, 0.44), rnd(3, 4.6), 4); }
     el.score.animate?.([{ transform: 'scale(1)' }, { transform: 'scale(1.16)' }, { transform: 'scale(1)' }], { duration: 240, easing: 'ease-out' });
   }
@@ -686,7 +677,7 @@ function runSteps(dt) {
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = last ? clamp((now - last) / 1000, 0, 0.1) : 0; last = now;
-  if (phase === 'pause') { if (needRender) { render(1, 0); needRender = false; } return; }
+  if (phase === 'pause') { if (prebuild(S[2])) needRender = true; if (needRender) { render(1, 0); needRender = false; } return; }
   anim += dt; S = wasm.S();
   if (phase !== 'dead') runSteps(dt);
   const alpha = phase === 'dead' ? 1 : clamp(acc / STEP, 0, 1);
@@ -702,9 +693,15 @@ function frame(now) {
     if (!RM && Math.random() < 0.7) spawn(D_DROP, S[2] - 10, top + 1, rnd(-70, -10), rnd(60, 140), rnd(0.3, 0.55), rnd(1.1, 2.3), 0, 900, 1);
   }
   if (hatObj.on && !hatObj.rest) { const h = hatObj; h.t += dt; h.vy = Math.max(h.vy - 900 * dt, -95); h.vx *= 1 - dt * 0.8; h.x += (h.vx + Math.sin(h.t * 5) * 42) * dt; const y0 = h.y; h.y += h.vy * dt; h.rot = 0.3 + Math.sin(h.t * 5 + 1) * 0.55; const t = groundAt(h.x, y0 - 3, h.y - 3); if (t === t) { h.y = t + 3; h.rest = true; h.rot = 0.22; } if (h.y < -500) h.on = false; }
-  growDrips(dt, ix); wallCheck(dt);
+  growDrips(dt, ix); wallCheck(dt); prebuild(ix);
   setScore(Math.floor(S[9]));
   render(alpha, dt);
+}
+function prebuild(ix) { // the next cap that is missing, the nearest first: at most one per frame, long before it is on screen
+  let b = -1, bx = 1e9;
+  for (let i = 0; i < 12; i++) { const p = 32 + 8 * i, w = Math.round(S[p + 1] - S[p]); if (w < 1 || w > 900 || capReady(i, w) || S[p + 1] < ix - 300) continue; if (S[p] < bx) { bx = S[p]; b = i; } }
+  if (b >= 0) { const p = 32 + 8 * b; buildCap(b, Math.round(S[p + 1] - S[p])); }
+  return b >= 0;
 }
 let dripT = 0;
 const GR = []; // drips that are letting go of a drop: { i: pillar, w: its width, cx, tip, rb, t, T, r: time since the drop left }
@@ -713,7 +710,7 @@ function growDrips(dt, ix) {
   if ((dripT -= dt) <= 0 && phase !== 'dead' && GR.length < 4) {
     dripT = rnd(0.5, 1.3);
     const i = (Math.random() * 12) | 0, p = 32 + 8 * i, k = caps[i], w = S[p + 1] - S[p];
-    if (k.drips.length && S[p + 1] > ix - 200 && S[p] < ix + 600 && w <= 900 && !GR.some(q => q.i === i)) {
+    if (capReady(i, Math.round(w)) && k.drips.length && S[p + 1] > ix - 200 && S[p] < ix + 600 && w <= 900 && !GR.some(q => q.i === i)) {
       const c = k.drips.filter(d => d.g && d.tip > CT + 12);
       if (c.length) { const d = c[(Math.random() * c.length) | 0]; GR.push({ i, w, cx: d.cx, tip: d.tip, rb: d.rb, t: 0, T: rnd(1.5, 2.6), r: -1 }); }
     }
