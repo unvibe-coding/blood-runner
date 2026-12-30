@@ -1,0 +1,334 @@
+namespace drip
+
+// Slots: 12 rng, 13 jump buffer, 14 coyote, 15 previous held, 16 bounce flag.
+
+const DT: f64 = 1.0 / 120.0
+const JUMP_V: f64 = 560.0
+const G_HOLD: f64 = 1200.0
+const G_CUT: f64 = 3600.0
+const G_FALL: f64 = 2200.0
+const MAX_FALL: f64 = 900.0
+const COYOTE: f64 = 0.09
+const BUFFER: f64 = 0.12
+const FOOT: f64 = 14.0
+const BODY_H: f64 = 44.0
+const STEP_UP: f64 = 12.0
+const BUG_H: f64 = 26.0
+const BUG_SPEED: f64 = 30.0
+const BOUNCE_V: f64 = 460.0
+const ITEM_R: f64 = 14.0
+const DEATH_Y: f64 = -120.0
+const HMAX: f64 = 560.0 * 560.0 / (2.0 * 1200.0)
+const NP: u64 = 12
+const NONE: u64 = 99
+
+fn fmin(a: f64, b: f64) -> f64 {
+    if a < b { a } else { b }
+}
+
+fn fmax(a: f64, b: f64) -> f64 {
+    if a > b { a } else { b }
+}
+
+fn fabs(a: f64) -> f64 {
+    if a < 0.0 { 0.0 - a } else { a }
+}
+
+fn fsqrt(x: f64) -> f64 {
+    if x <= 0.0 {
+        0.0
+    } else {
+        let r: f64 = if x > 1.0 { x } else { 1.0 }
+        for i in 0..40 {
+            r = 0.5 * (r + x / r)
+        }
+        r
+    }
+}
+
+fn ffloor(x: f64) -> f64 {
+    let t: f64 = x.to_i64().to_f64()
+    if t > x { t - 1.0 } else { t }
+}
+
+fn speed_at(d: f64) -> f64 {
+    fmin(340.0, 190.0 + d / 200.0)
+}
+
+fn mix(z0: u64) -> u64 {
+    let z1: u64 = z0 ^ (z0 >> 16)
+    let z2: u64 = (z1 * 2246822507) & 4294967295
+    let z3: u64 = z2 ^ (z2 >> 13)
+    let z4: u64 = (z3 * 3266489909) & 4294967295
+    z4 ^ (z4 >> 16)
+}
+
+fn rnd(mut s: [f64]) -> f64 {
+    let st: u64 = (s[12].to_u64() + 2654435769) & 4294967295
+    s[12] = st.to_f64()
+    mix(st).to_f64() / 4294967296.0
+}
+
+// Index of the pillar under the feet whose top is in y .. y + tol, or NONE.
+fn under(s: [f64], x: f64, y: f64, tol: f64) -> u64 {
+    let r: u64 = NONE
+    for i in 0..NP {
+        let p: u64 = 32 + 8 * i
+        if r == NONE && x + FOOT > s[p] && x - FOOT < s[p + 1] && s[p + 2] - tol <= y && y <= s[p + 2] {
+            r = i
+        }
+    }
+    r
+}
+
+// Builds pillar i after pillar a.
+fn make_pillar(mut s: [f64], i: u64, a: u64, bugs: bool) {
+    let pa: u64 = 32 + 8 * a
+    let pb: u64 = 32 + 8 * i
+    let ax1: f64 = s[pa + 1]
+    let atop: f64 = s[pa + 2]
+    let da: f64 = fmax(0.0, s[7] + (ax1 - s[2]))
+    let v: f64 = speed_at(da)
+    let k: f64 = fmin(1.0, da / 30000.0)
+    let r1: f64 = rnd(mut s)
+    let r2: f64 = rnd(mut s)
+    let r3: f64 = rnd(mut s)
+    let r4: f64 = rnd(mut s)
+    let r5: f64 = rnd(mut s)
+    let r6: f64 = rnd(mut s)
+    let r7: f64 = rnd(mut s)
+    let top: f64 = fmin(140.0, fmax(0.0, atop - (40.0 + 50.0 * k) + (70.0 + 80.0 * k) * r1))
+    let rise: f64 = top - atop
+    let up: f64 = JUMP_V / G_HOLD
+    let air: f64 = up + fsqrt(2.0 * (HMAX - rise) / G_FALL)
+    let reach: f64 = v * air
+    let gap: f64 = reach * ((0.35 + 0.15 * k) + (0.2 + 0.05 * k) * r2)
+    let x0: f64 = ax1 + gap
+    let hasbug: bool = bugs && r3 < 0.25 + 0.35 * k
+    let w0: f64 = v * ((1.3 - 0.4 * k) + (0.7 - 0.2 * k) * r4)
+    let w: f64 = if hasbug { fmax(w0, 1.5 * v + 60.0) } else { w0 }
+    let x1: f64 = x0 + w
+    let bmin: f64 = x0 + 0.6 * v
+    let bmax: f64 = x1 - 0.9 * v
+    s[pb] = x0
+    s[pb + 1] = x1
+    s[pb + 2] = top
+    if hasbug {
+        s[pb + 3] = 1.0
+        s[pb + 4] = bmin + (bmax - bmin) * r5
+        s[pb + 5] = if r6 < 0.5 { -1.0 } else { 1.0 }
+        s[pb + 6] = bmin
+        s[pb + 7] = bmax
+    } else {
+        s[pb + 3] = 0.0
+        s[pb + 4] = 0.0
+        s[pb + 5] = 1.0
+        s[pb + 6] = 0.0
+        s[pb + 7] = 0.0
+    }
+    let live: bool = r7 < 0.7
+    let sx: f64 = ax1 - (reach - gap) / 2.0
+    for j in 0..4 {
+        let q: u64 = 128 + 3 * (4 * i + j)
+        if live {
+            let t: f64 = (0.30 + 0.15 * j.to_f64()) * air
+            let h: f64 = if t < up { JUMP_V * t - 0.5 * G_HOLD * t * t } else { HMAX - 0.5 * G_FALL * (t - up) * (t - up) }
+            s[q] = sx + v * t
+            s[q + 1] = atop + h + BODY_H / 2.0
+            s[q + 2] = 1.0
+        } else {
+            s[q] = 0.0
+            s[q + 1] = 0.0
+            s[q + 2] = 0.0
+        }
+    }
+}
+
+// Replaces pillars that are more than 400 behind the drop.
+fn recycle(mut s: [f64]) {
+    for i in 0..NP {
+        let p: u64 = 32 + 8 * i
+        if s[p + 1] < s[2] - 400.0 {
+            let r: u64 = 0
+            let best: f64 = s[33]
+            for j in 0..NP {
+                let pj: u64 = 32 + 8 * j
+                if s[pj + 1] > best {
+                    best = s[pj + 1]
+                    r = j
+                }
+            }
+            make_pillar(mut s, i, r, true)
+        }
+    }
+}
+
+@export("drip_init")
+pub fn drip_init(mut s: [f64], seed: u32, wait: u32) {
+    let n: u64 = s.len()
+    for i in 0..n {
+        s[i] = 0.0
+    }
+    s[12] = mix(seed.to_u64() ^ 2779096485).to_f64()
+    s[1] = if wait == 0 { 1.0 } else { 0.0 }
+    s[5] = 1.0
+    s[6] = 190.0
+    s[32] = -800.0
+    s[33] = if wait == 0 { 420.0 } else { 700.0 }
+    s[37] = 1.0
+    for i in 1..NP {
+        make_pillar(mut s, i, i - 1, i >= 3)
+    }
+}
+
+@export("drip_step")
+pub fn drip_step(mut s: [f64], held: u32) {
+    s[10] = 0.0
+    if s[1] == 2.0 {
+        return
+    }
+    let ev: u64 = 0
+    let dead: bool = false
+    let cause: f64 = 0.0
+    s[0] = s[0] + DT
+    let h: bool = held != 0
+    let press: bool = h && s[15] == 0.0
+    s[15] = if h { 1.0 } else { 0.0 }
+    if press {
+        s[13] = BUFFER
+    }
+    if s[1] == 0.0 && press {
+        s[1] = 1.0
+    }
+    // jump
+    if s[13] > 0.0 && (s[5] == 1.0 || s[14] > 0.0) {
+        s[4] = JUMP_V
+        s[5] = 0.0
+        s[13] = 0.0
+        s[14] = 0.0
+        s[16] = 0.0
+        ev = ev | 1
+    }
+    // run
+    let spd: f64 = speed_at(s[7])
+    let step: f64 = spd * DT
+    let xold: f64 = s[2]
+    let yold: f64 = s[3]
+    s[6] = spd
+    s[2] = xold + step
+    if s[1] == 0.0 {
+        let st: u64 = if s[5] == 1.0 { under(s, xold, yold, 0.0) } else { NONE }
+        for i in 0..NP {
+            let p: u64 = 32 + 8 * i
+            s[p + 1] = s[p + 1] + step
+            if i != st {
+                s[p] = s[p] + step
+                if s[p + 3] != 0.0 {
+                    s[p + 4] = s[p + 4] + step
+                    s[p + 6] = s[p + 6] + step
+                    s[p + 7] = s[p + 7] + step
+                }
+            }
+        }
+        for j in 0..48 {
+            let q: u64 = 128 + 3 * j
+            if s[q + 2] != 0.0 {
+                s[q] = s[q] + step
+            }
+        }
+    }
+    // wall
+    for i in 0..NP {
+        let p: u64 = 32 + 8 * i
+        if s[2] + FOOT > s[p] && s[2] - FOOT < s[p + 1] && s[3] < s[p + 2] - STEP_UP {
+            s[2] = s[p] - FOOT
+        }
+    }
+    if s[1] == 1.0 {
+        s[7] = s[7] + (s[2] - xold)
+    }
+    // up and down
+    if s[5] == 1.0 {
+        let u: u64 = under(s, s[2], s[3], 0.0)
+        if u == NONE {
+            s[5] = 0.0
+            s[14] = COYOTE
+        }
+    }
+    if s[5] == 0.0 {
+        let g: f64 = if s[4] > 0.0 { if h || s[16] == 1.0 { G_HOLD } else { G_CUT } } else { G_FALL }
+        s[4] = fmax(s[4] - g * DT, 0.0 - MAX_FALL)
+        s[3] = s[3] + s[4] * DT
+        if s[4] <= 0.0 {
+            let u: u64 = under(s, s[2], s[3], STEP_UP)
+            if u != NONE {
+                s[3] = s[32 + 8 * u + 2]
+                s[4] = 0.0
+                s[5] = 1.0
+                s[16] = 0.0
+                ev = ev | 2
+            }
+        }
+    }
+    // timers
+    s[13] = fmax(0.0, s[13] - DT)
+    s[14] = fmax(0.0, s[14] - DT)
+    // bugs walk
+    for i in 0..NP {
+        let p: u64 = 32 + 8 * i
+        if s[p + 3] == 1.0 {
+            let nx: f64 = s[p + 4] + s[p + 5] * BUG_SPEED * DT
+            if nx >= s[p + 7] {
+                nx = s[p + 7]
+                s[p + 5] = -1.0
+            } else if nx <= s[p + 6] {
+                nx = s[p + 6]
+                s[p + 5] = 1.0
+            }
+            s[p + 4] = nx
+        }
+    }
+    // touching a bug
+    for i in 0..NP {
+        let p: u64 = 32 + 8 * i
+        if s[p + 3] == 1.0 {
+            let top: f64 = s[p + 2]
+            let dx: f64 = fabs(s[2] - s[p + 4])
+            if s[3] < top + BUG_H && s[3] + BODY_H > top {
+                if s[5] == 0.0 && s[4] < 0.0 && s[3] >= top + BUG_H - 14.0 && dx < 34.0 {
+                    s[p + 3] = 2.0
+                    s[4] = BOUNCE_V
+                    s[16] = 1.0
+                    ev = ev | 8
+                } else if dx < 26.0 {
+                    dead = true
+                    cause = 2.0
+                }
+            }
+        }
+    }
+    // items
+    for j in 0..48 {
+        let q: u64 = 128 + 3 * j
+        if s[q + 2] == 1.0 && fabs(s[2] - s[q]) < FOOT + ITEM_R && s[3] - ITEM_R < s[q + 1] && s[q + 1] < s[3] + BODY_H + ITEM_R {
+            s[q + 2] = 2.0
+            s[8] = s[8] + 1.0
+            ev = ev | 4
+        }
+    }
+    // falling
+    if s[3] < DEATH_Y && !dead {
+        dead = true
+        cause = 1.0
+    }
+    if dead {
+        s[1] = 2.0
+        s[11] = cause
+        ev = ev | 16
+    }
+    s[10] = ev.to_f64()
+    s[9] = ffloor(s[7] / 10.0) + 5.0 * s[8]
+    if !dead {
+        recycle(mut s)
+    }
+}
