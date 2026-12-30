@@ -1,4 +1,4 @@
-// Drip: the page. It draws the state of drip.wasm, makes the sound and passes the one button in.
+// Blood Runner: the page. It draws the state of drip.wasm, makes the sound and passes the one button in.
 // No rule, physics, score or level logic lives here: only looking, hearing and pressing.
 const HAT = true; // false switches the Santa hat off
 
@@ -624,7 +624,7 @@ function showBest() { el.best.textContent = best > 0 ? 'best ' + fmt(best) : '';
 function start(seed, wait) {
   clearTimeout(endTimer); curSeed = seed >>> 0; wasm.init(curSeed, wait); S = wasm.S(); prev.set(S); resetFx();
   phase = wait ? 'wait' : 'run'; acc = 0; pend = 0; lastRunX = S[2]; lastScore = -1; setScore(0); showBest();
-  document.body.classList.remove('dead'); el.end.classList.remove('on'); el.end.setAttribute('aria-hidden', 'true');
+  document.body.classList.remove('dead'); document.body.classList.toggle('wait', !!wait); el.end.classList.remove('on'); el.end.setAttribute('aria-hidden', 'true');
   h2.shown = false; setHint(wait ? 'tap to jump' : ''); needRender = true;
 }
 const newSeed = () => { try { return crypto.getRandomValues(new Uint32Array(1))[0]; } catch { return (Math.random() * 4294967296) >>> 0; } };
@@ -690,7 +690,7 @@ function runSteps(dt) {
     const h = suppress ? 0 : isHeld() || pend ? 1 : 0; pend = 0;
     wasm.step(h);
     yo *= LIFT_KEEP; const dy = S[3] - prev[3]; if (S[5] === 1 && S[1] === 1 && dy > 1) yo = Math.max(-STEP_UP - 8, yo - dy); // the rules lift him onto a low ledge in one step: draw him climbing it
-    if (S[1] === 1 && phase === 'wait') { phase = 'run'; setHint(''); }
+    if (S[1] === 1 && phase === 'wait') { phase = 'run'; document.body.classList.remove('wait'); setHint(''); }
     if (phase === 'run' && (S[10] & 1) && !h2.shown && !h2.learned && best < 150) { h2.shown = true; h2.at = performance.now(); setHint(HOLD); } // after the first jump: the second hint
     trailPush(S[2], S[3] + yo);
     onEvents(S[10]);
@@ -796,7 +796,7 @@ function bindInput() {
 function showMute() { el.mute.setAttribute('aria-pressed', muted); el.mute.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound'); }
 let copiedT = 0;
 async function share() {
-  const url = location.origin + location.pathname, text = `I ran ${fmt(S[9])} in Drip. Can you beat it?`;
+  const url = location.origin + location.pathname, text = `I ran ${fmt(S[9])} in Blood Runner. Can you beat it?`;
   if (navigator.share) { try { await navigator.share({ text, url }); return; } catch (e) { if (e?.name === 'AbortError') return; } }
   let ok = false;
   try { await navigator.clipboard.writeText(text + ' ' + url); ok = true; } catch {}
