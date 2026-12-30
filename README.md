@@ -1,8 +1,10 @@
 # Blood Runner
 
-<img src="docs/play.gif" width="270" alt="A round red character in a Santa hat jumps from pillar to pillar in front of a huge moon">
+<p align="center">
+  <img src="docs/play.gif" width="270" alt="A round red character in a Santa hat jumps from pillar to pillar in front of a huge moon">
+</p>
 
-A small one-button jumping game, made to try out [Blood](https://github.com/anomalyco/blood), a new programming language. There are two versions:
+A small one-button jumping game, built in [Blood](https://github.com/anomalyco/blood), a new programming language. There are two versions:
 
 | | Web (`game/`) | Mac (`mac/`) |
 |---|---|---|
