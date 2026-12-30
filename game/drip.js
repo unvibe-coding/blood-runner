@@ -24,7 +24,8 @@ function ensureAudio() {
     if (!actx) {
       actx = new AC();
       master = actx.createGain(); master.gain.value = muted ? 0 : 0.3;
-      const comp = actx.createDynamicsCompressor(); // keeps overlapping sounds from clipping
+      const comp = actx.createDynamicsCompressor(); // only a limiter: overlapping sounds cannot clip, single sounds keep their own loudness
+      comp.threshold.value = -9; comp.knee.value = 6; comp.ratio.value = 10; comp.attack.value = 0.002; comp.release.value = 0.12;
       master.connect(comp); comp.connect(actx.destination);
       noiseBuf = actx.createBuffer(1, actx.sampleRate, actx.sampleRate);
       const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -37,18 +38,18 @@ const live = () => actx && !muted && actx.state === 'running';
 function tone(type, f0, f1, dur, vol, delay = 0, attack = 0.006) {
   const t = actx.currentTime + delay, o = actx.createOscillator(), g = actx.createGain();
   o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
-  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + attack); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + attack); g.gain.exponentialRampToValueAtTime(vol * 0.45, t + dur * 0.45); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); // round: it holds a moment, then dies away
   o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.03);
 }
 function noise(dur, type, f0, f1, q, vol, delay = 0) {
   const t = actx.currentTime + delay, s = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain();
   s.buffer = noiseBuf; f.type = type; f.Q.value = q; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + dur);
-  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.012); g.gain.exponentialRampToValueAtTime(vol * 0.4, t + dur * 0.4); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   s.connect(f); f.connect(g); g.connect(master); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.03);
 }
 const PENT = [0, 2, 4, 7, 9, 12, 14, 16];
 const sfx = {
-  jump() { if (!live()) return; tone('sine', 240, 560, 0.15, 0.55); tone('sine', 480, 1100, 0.08, 0.09); },
+  jump() { if (!live()) return; tone('sine', 240, 560, 0.15, 0.2); tone('sine', 480, 1100, 0.08, 0.04); }, // the quietest: it plays most often
   collect(n) { if (!live()) return; const f = 620 * 2 ** (PENT[Math.min(n, 7)] / 12); tone('sine', f * 0.78, f * 1.32, 0.12, 0.5); tone('sine', f * 2.6, f * 3.3, 0.05, 0.05, 0.012); },
   pop() { if (!live()) return; tone('sine', 210, 50, 0.17, 0.95); tone('triangle', 540, 170, 0.05, 0.2); noise(0.035, 'highpass', 2600, 2600, 0.7, 0.22); },
   burst() { if (!live()) return; noise(0.5, 'bandpass', 2600, 380, 1.3, 0.6); tone('sine', 580, 100, 0.4, 0.4); for (let i = 0; i < 4; i++) tone('sine', 420 + Math.random() * 500, 900 + Math.random() * 700, 0.06, 0.14, 0.08 + i * 0.07 + Math.random() * 0.04); },
@@ -75,7 +76,7 @@ const cv = $('c'), g = cv.getContext('2d', { alpha: false });
 const el = { score: $('score'), best: $('best'), hint: $('hint'), hintText: $('hintText'), mute: $('mute'), end: $('end'), endScore: $('endScore'), endBest: $('endBest'), share: $('share'), shareText: $('shareText') };
 const V = { W: 390, H: 844, dpr: 1, scale0: 1, scale: 1, px: 105, baseY: 574, ps0: 1 / 3, vw: 360, camY: 0 };
 const COL = ['#ea1233', '#ffd9b8', '#0b0206', '#ff8f80', '#fff3ea'];
-let spr = null, layers = null, moon = null, skyG = null, bodyG = null, bleedG = null, gen = 0;
+let sideG = null, spr = null, layers = null, moon = null, skyG = null, bodyG = null, bleedG = null, gen = 0, mg = null, rimG = null, lightG = null;
 
 // ---- sprites (drawn once per size change, in world units)
 function sprite(w, h, ox, oy, d, draw) {
@@ -85,36 +86,6 @@ function sprite(w, h, ox, oy, d, draw) {
 const put = (x, s, px, py, a = 1) => { if (a !== 1) x.globalAlpha = a; x.drawImage(s.c, px - s.ox, py - s.oy, s.w, s.h); if (a !== 1) x.globalAlpha = 1; };
 const radial = (x, cx, cy, r, stops, cx0 = cx, cy0 = cy, r0 = 0) => { const q = x.createRadialGradient(cx0, cy0, r0, cx, cy, r); for (const [o, c] of stops) q.addColorStop(o, c); return q; };
 
-const BODY = 'M0 -50C10 -50 17.5 -42 20.6 -31C25 -17 17 -6 0 -6C-17 -6 -25 -17 -20.6 -31C-17.5 -42 -10 -50 0 -50Z';
-function bodySprite(d) {
-  const P = new Path2D(BODY);
-  return sprite(56, 60, 28, 56, d, x => {
-    x.fillStyle = radial(x, -2, -26, 44, [[0, '#ff5a58'], [0.42, '#ee1235'], [1, '#8f0420']], -10, -39, 2); x.fill(P);
-    x.save(); x.clip(P);
-    x.fillStyle = radial(x, 8, 4, 34, [[0, 'rgba(255,60,70,.5)'], [1, 'rgba(255,60,70,0)']]); x.fillRect(-30, -52, 60, 56); // light bounced up from the ground
-    const rim = x.createLinearGradient(22, -46, -2, -14); rim.addColorStop(0, 'rgba(255,230,214,.95)'); rim.addColorStop(0.5, 'rgba(255,214,200,.0)');
-    x.strokeStyle = rim; x.lineWidth = 3.6; x.stroke(P); // pale rim light on the moon side
-    x.strokeStyle = 'rgba(70,0,16,.35)'; x.lineWidth = 1.2; x.stroke(P);
-    x.restore();
-    x.lineCap = 'round'; x.strokeStyle = 'rgba(255,214,204,.92)'; x.lineWidth = 3.4; x.beginPath(); x.moveTo(-17.4, -25); x.quadraticCurveTo(-16.6, -37, -9, -44); x.stroke(); // the picture's highlight arc
-    x.fillStyle = 'rgba(255,214,204,.9)'; x.beginPath(); x.arc(-18, -17.5, 1.9, 0, TAU); x.fill();
-    x.strokeStyle = 'rgba(255,143,128,.32)'; x.lineWidth = 2.6; x.beginPath(); x.moveTo(-12, -9.2); x.quadraticCurveTo(0, -5.9, 13, -10.2); x.stroke(); // soft light along the bottom
-  });
-}
-function limbSprite(d, dark) {
-  return sprite(14, 26, 7, 6, d, x => {
-    const q = x.createLinearGradient(-4, 0, 4, 0); q.addColorStop(0, dark ? '#d10e31' : '#ff4d52'); q.addColorStop(0.45, dark ? '#a80a27' : '#ee1235'); q.addColorStop(1, dark ? '#6e0318' : '#9a0521');
-    x.fillStyle = q; x.beginPath(); x.moveTo(-4.2, 0); x.bezierCurveTo(-4.4, 5, -3.7, 9, -3.3, 12.4); x.arc(0, 12.4, 3.3, PI, 0, true); x.bezierCurveTo(3.7, 9, 4.4, 5, 4.2, 0); x.arc(0, 0, 4.2, 0, PI, true); x.fill();
-    x.fillStyle = 'rgba(255,214,204,.55)'; x.beginPath(); x.ellipse(-2, 5.5, 0.9, 2.8, 0.05, 0, TAU); x.fill();
-  });
-}
-function legSprite(d) {
-  return sprite(18, 18, 9, 15, d, x => {
-    const q = x.createLinearGradient(-5.6, -13, 5.6, 0); q.addColorStop(0, '#ff4a50'); q.addColorStop(0.5, '#e00f33'); q.addColorStop(1, '#8f0420');
-    x.fillStyle = q; x.beginPath(); x.moveTo(-5.2, -13); x.lineTo(-5.6, -4.5); x.arc(-2.2, -3.4, 3.5, PI, PI * 0.5, true); x.lineTo(3.6, 0.1); x.arc(3.4, -3.8, 3.9, PI * 0.5, 0, true); x.lineTo(5.2, -13); x.closePath(); x.fill();
-    x.fillStyle = 'rgba(255,214,204,.5)'; x.beginPath(); x.ellipse(-2.6, -7, 0.9, 2.4, 0, 0, TAU); x.fill();
-  });
-}
 function dropSprite(d) { // a round glossy drop for splashes and the burst
   return sprite(22, 22, 11, 11, d, x => {
     x.fillStyle = radial(x, 0, 0, 10, [[0, '#ff6f6c'], [0.45, '#ee1235'], [1, '#8f0420']], -3.6, -4, 1); x.beginPath(); x.arc(0, 0, 10, 0, TAU); x.fill();
@@ -132,70 +103,87 @@ function tokenSprite(d) { // the item from the picture: cream disc, red ring, re
 }
 function softSprite(d, w, h, stops) { return sprite(w, h, w / 2, h / 2, d, x => { x.scale(1, h / w); x.fillStyle = radial(x, 0, 0, w / 2, stops); x.beginPath(); x.arc(0, 0, w / 2, 0, TAU); x.fill(); }); }
 
-// ---- wet caps: ONE path per cap; the underside runs from drip to drip with fillets at the roots and round bulbs at the ends
-const CT = 16, CF = 4.4, CR = CT / 2, CM = 4, CGH = CT + 44; // band thickness, fillet, end radius, margin, gradient height
-let capG = null;
-function dripPath(x, d) { // right to left: fillet, stem, round bulb, stem, fillet
-  const { cx, L, r } = d;
-  if (d.blob) { // a short fat bump: the bulb sits right under the band
-    const yc = CT + L - r, ix = Math.sqrt(r * r - (CT - yc) ** 2), ar = Math.atan2(CT - yc, ix) + 0.3, al = Math.atan2(CT - yc, -ix) - 0.3;
-    x.lineTo(cx + ix + CF, CT); x.quadraticCurveTo(cx + ix - 0.4, CT, cx + r * Math.cos(ar), yc + r * Math.sin(ar));
-    x.arc(cx, yc, r, ar, al, false); x.quadraticCurveTo(cx - ix + 0.4, CT, cx - ix - CF, CT); return;
+// ---- wet caps: ONE path per cap. The underside is a chain of cubic curves that meet with equal tangents, so there is no corner anywhere:
+// gentle waves, wide concave roots, stems that taper and swell into a long teardrop bulb, neighbours that melt together at the root
+const CT = 18, CR = CT / 2, CM = 4, CGH = CT + 46; // band thickness, end radius, margin, gradient height
+const KA = 0.56; // quarter-ellipse handle
+let capG = null, edgeG = null;
+function under(rnd, from, to) { // the underside from x = to (right) to x = from (left); every node has a horizontal or vertical tangent
+  const cmds = [], drips = [], holes = []; let x = to, v = 0, maxY = CT; // (x, CT + v) is the node we stand on, heading left
+  const wave = (nx, nv) => { const k = (x - nx) * 0.4; cmds.push([x - k, CT + v, nx + k, CT + nv, nx, CT + nv]); x = nx; v = nv; };
+  const down = (x0, y0, x1, y1) => { const h = (y1 - y0) * 0.5; return [x0, y0 + h, x1, y1 - h, x1, y1]; }; // vertical tangent at both ends
+  while (x - from > 3) {
+    const T = 8 + Math.pow(rnd(), 1.25) * 44, a = 3.4 + rnd() * 2.4, rb = a + 2.4 + rnd() * 3.8, fxR = 4.5 + rnd() * 6, fxL = 4.5 + rnd() * 6, room = x - from, need = fxR + fxL + 2 * (T < 19 ? rb : a) + 2;
+    if (room < need + 3 || rnd() < 0.14) { // a stretch with only a gentle wave
+      const nx = room < need + 18 ? from : x - (8 + rnd() * 30); wave(nx, nx <= from ? 0 : rnd() * 2); continue;
+    }
+    const rbY = rb * (1.45 + rnd() * 0.6); let vt = Math.min(rnd() * 3.2, 4 + v);
+    let cx, tip, yb;
+    if (T < 19) { // a short fat bump: the root flows straight into the bulb
+      cx = x - fxR - rb; yb = Math.max(CT + v + T - rbY, CT + v + 4); tip = yb + rbY;
+      cmds.push([x - KA * fxR, CT + v, cx + rb, yb - KA * (yb - CT - v), cx + rb, yb]);
+      cmds.push([cx + rb, yb + 0.5523 * rbY, cx + 0.5523 * rb, tip, cx, tip], [cx - 0.5523 * rb, tip, cx - rb, yb + 0.5523 * rbY, cx - rb, yb]);
+      cmds.push([cx - rb, yb - KA * (yb - CT - vt), cx - rb - (1 - KA) * fxL, CT + vt, cx - rb - fxL, CT + vt]);
+      x = cx - rb - fxL;
+    } else {
+      cx = x - fxR - a; const fyR = 5 + rnd() * 4.5, vt2 = Math.min(vt, fyR + v - 3.5), fyL = fyR + v - vt2, ys = CT + v + fyR;
+      yb = Math.max(CT + v + T - rbY, ys + 3); tip = yb + rbY;
+      const long = yb - ys > 11, ym = ys + (yb - ys) * (0.32 + rnd() * 0.18), a2 = a * (long ? 0.62 + rnd() * 0.2 : 1);
+      cmds.push([x - KA * fxR, CT + v, cx + a, ys - KA * fyR, cx + a, ys]); // wide concave root, right
+      if (long) { cmds.push(down(cx + a, ys, cx + a2, ym)); cmds.push(down(cx + a2, ym, cx + rb, yb)); } else cmds.push(down(cx + a, ys, cx + rb, yb)); // stem tapers, then swells into the bulb
+      cmds.push([cx + rb, yb + 0.5523 * rbY, cx + 0.5523 * rb, tip, cx, tip], [cx - 0.5523 * rb, tip, cx - rb, yb + 0.5523 * rbY, cx - rb, yb]); // round teardrop bottom
+      if (long) { cmds.push(down(cx - rb, yb, cx - a2, ym)); cmds.push(down(cx - a2, ym, cx - a, ys)); } else cmds.push(down(cx - rb, yb, cx - a, ys));
+      cmds.push([cx - a, ys - KA * fyL, cx - a - (1 - KA) * fxL, ys - fyL, cx - a - fxL, ys - fyL]); // wide concave root, left
+      x = cx - a - fxL; vt = vt2;
+    }
+    drips.push({ cx, tip, yb, rb, g: rnd() < 0.2 }); maxY = Math.max(maxY, tip);
+    if (rnd() < 0.13) holes.push([cx + a + fxR * 0.45, CT - 7.5, 1.5 + rnd() * 0.8, 2.1 + rnd() * 0.9]);
+    v = vt;
   }
-  const a = d.a || r * 0.75, h = Math.sqrt(r * r - a * a), yc = CT + L - r, nf = r * 0.5, de = 0.5;
-  const ar = Math.atan2(-h, a) + de, al = Math.atan2(-h, -a) - de;
-  x.lineTo(cx + a + CF, CT); x.quadraticCurveTo(cx + a, CT, cx + a, CT + CF);
-  x.lineTo(cx + a, yc - h - nf); x.quadraticCurveTo(cx + a, yc - h, cx + r * Math.cos(ar), yc + r * Math.sin(ar));
-  x.arc(cx, yc, r, ar, al, false);
-  x.quadraticCurveTo(cx - a, yc - h, cx - a, yc - h - nf); x.lineTo(cx - a, CT + CF); x.quadraticCurveTo(cx - a, CT, cx - a - CF, CT);
+  if (x > from || v) wave(from, 0);
+  return { cmds, drips, holes, from, to, maxY };
 }
-function capPath(x, w, drips, roundL, roundR) {
-  x.beginPath(); x.moveTo(roundL ? CR : 0, 0); x.lineTo(roundR ? w - CR : w, 0);
-  if (roundR) x.arc(w - CR, CR, CR, -PI / 2, PI / 2); else x.lineTo(w, CT);
-  for (let i = drips.length - 1; i >= 0; i--) dripPath(x, drips[i]);
-  x.lineTo(roundL ? CR : 0, CT);
+function capPath(x, w, U, roundL, roundR, ext = 0) {
+  x.beginPath(); x.moveTo(roundL ? CR : -ext, 0); x.lineTo(roundR ? w - CR : w + ext, 0);
+  if (roundR) x.arc(w - CR, CR, CR, -PI / 2, PI / 2); else x.lineTo(w + ext, CT);
+  x.lineTo(U.to, CT);
+  for (const c of U.cmds) x.bezierCurveTo(c[0], c[1], c[2], c[3], c[4], c[5]);
+  x.lineTo(roundL ? CR : -ext, CT);
   if (roundL) x.arc(CR, CR, CR, PI / 2, PI * 1.5);
   x.closePath();
 }
-function layoutDrips(rnd, from, to) {
-  const out = []; let prev = null;
-  for (let n = 0; n < 40; n++) {
-    const blob = rnd() < 0.28, r = blob ? 4.6 + rnd() * 4 : 4.2 + rnd() * 4.8, a = r * (0.7 + rnd() * 0.2), h = Math.sqrt(r * r - a * a);
-    const Lmin = blob ? r * 1.5 : CF + h + r * 0.5 + r + 1.5;
-    const L = blob ? Lmin + rnd() * r * 0.7 : Math.min(Lmin + Math.pow(rnd(), 1.25) * 36, 46), fw = (blob ? r * 0.95 : a) + CF;
-    let cx = prev ? prev.cx + prev.r * 0.85 + r * 0.85 + (rnd() < 0.25 ? 0.5 : 1.5 + rnd() * 9) : from + fw + rnd() * 10;
-    if (prev) cx = Math.max(cx, prev.cx + prev.fw + fw + 1);
-    if (cx + Math.max(r, fw) > to) break;
-    out.push(prev = { cx, L, r, a, blob, fw });
-  }
-  return out;
+function paintCap(x, w, U, roundL, roundR, ext = 0) {
+  capPath(x, w, U, roundL, roundR, ext); x.fillStyle = capG; x.fill();
+  if (U.holes.length) { x.globalCompositeOperation = 'destination-out'; for (const h of U.holes) { x.beginPath(); x.ellipse(h[0], h[1], h[2], h[3], 0, 0, TAU); x.fill(); } x.globalCompositeOperation = 'source-over'; }
+  capPath(x, w, U, roundL, roundR, ext); x.save(); x.clip();
+  x.strokeStyle = edgeG; x.lineWidth = 6; x.stroke(); // soft darker lower edge
+  x.lineCap = 'round'; x.strokeStyle = 'rgba(255,126,132,.2)'; x.lineWidth = 2.4; x.beginPath();
+  for (const d of U.drips) { x.moveTo(d.cx - 0.4, CT - 4); x.lineTo(d.cx - 0.4, d.yb - d.rb * 0.2); } x.stroke(); // a lighter core in every drip
+  x.fillStyle = 'rgba(255,196,192,.62)'; x.beginPath(); for (const d of U.drips) { x.moveTo(d.cx - d.rb * 0.3 + 1.1, d.yb - d.rb * 0.2); x.ellipse(d.cx - d.rb * 0.3, d.yb - d.rb * 0.2, 1.1, 1.9, 0.3, 0, TAU); } x.fill(); // a wet glint on every bulb
+  x.restore();
+  x.strokeStyle = 'rgba(255,157,138,.85)'; x.lineWidth = 2.2; x.beginPath(); x.moveTo(roundL ? CR + 1 : -ext, 5); x.lineTo(roundR ? w - CR - 1 : w + ext, 5); x.stroke();
 }
-function paintCap(x, w, drips, roundL, roundR) {
-  capPath(x, w, drips, roundL, roundR); x.fillStyle = capG; x.fill();
-  x.strokeStyle = 'rgba(255,157,138,.85)'; x.lineWidth = 2; x.lineCap = 'round'; x.beginPath(); x.moveTo(roundL ? CR + 1 : 0, 4.6); x.lineTo(roundR ? w - CR - 1 : w, 4.6); x.stroke();
-}
-const caps = Array.from({ length: 12 }, () => ({ key: '', c: null, drips: [], w: 0, gen: -1 }));
+const caps = Array.from({ length: 12 }, () => ({ c: null, drips: [], w: 0, gen: -1 }));
 function ensureCap(i, w) {
   const k = caps[i], rw = Math.round(w);
   if (k.gen === gen && k.w === rw) return k;
-  const rnd = rng((i * 7919 + rw * 104729) | 0), drips = layoutDrips(rnd, CR + 3, rw - CR - 3);
-  let maxL = 0; for (const d of drips) maxL = Math.max(maxL, d.L);
-  const d = spr.capD, cw = (rw + 2 * CM) * d, ch = (CT + maxL + 2 * CM) * d;
+  const rnd = rng((i * 7919 + rw * 104729) | 0), U = under(rnd, CR, rw - CR);
+  const d = spr.capD, cw = (rw + 2 * CM) * d, ch = (U.maxY + 2 * CM) * d;
   if (!k.c || k.c.width !== Math.ceil(cw) || k.c.height !== Math.ceil(ch)) k.c = mk(cw, ch);
   const x = k.c.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, k.c.width, k.c.height); x.setTransform(d, 0, 0, d, CM * d, CM * d);
-  paintCap(x, rw, drips, true, true);
-  k.w = rw; k.gen = gen; k.drips = drips; k.d = d; return k;
+  paintCap(x, rw, U, true, true);
+  k.w = rw; k.gen = gen; k.drips = U.drips; k.d = d; return k;
 }
 // the start pillar grows while waiting: pieces fixed to the world plus an end piece
-const PW = 52, PAD = 2, EW = 64, NV = 12;
+const PW = 52, PAD = 4, EW = 64, NV = 12, SH = 78; // piece width, margin, end piece width, variants, strip height
 function buildPieces(d) {
-  const rnd = rng(4242), cell = PW + 2 * PAD, strip = mk(cell * NV * d, (CT + 50 + 2 * CM) * d), x = strip.getContext('2d');
+  const rnd = rng(4242), cell = PW + 2 * PAD, strip = mk(cell * NV * d, (SH + 2 * CM) * d), x = strip.getContext('2d');
   for (let i = 0; i < NV; i++) { // variant 0 stays flat: it fills the last stretch before the end piece
     x.setTransform(d, 0, 0, d, (i * cell) * d, CM * d);
-    paintCap(x, cell, i ? layoutDrips(rnd, PAD + 1, PAD + PW - 1) : [], false, false);
+    paintCap(x, cell, i ? under(rnd, PAD + 2, PAD + PW - 2) : { cmds: [], drips: [], holes: [], to: cell, from: 0 }, false, false);
   }
-  const end = mk((EW + 2 * CM) * d, (CT + 50 + 2 * CM) * d), y = end.getContext('2d');
-  y.setTransform(d, 0, 0, d, CM * d, CM * d); paintCap(y, EW, [{ cx: 22, r: 6.2, a: 4.8, L: 27 }, { cx: 44, r: 5.8, L: 11, blob: true }], false, true);
+  const end = mk((EW + 2 * CM) * d, (SH + 2 * CM) * d), y = end.getContext('2d');
+  y.setTransform(d, 0, 0, d, CM * d, CM * d); paintCap(y, EW, under(rng(77), 0, EW - CR), false, true, 8);
   return { strip, end, cell, d };
 }
 
@@ -244,11 +232,16 @@ function layout() {
   bodyG = g.createLinearGradient(0, 0, 0, 640 / 3 * 1.0); bodyG.addColorStop(0, '#3a0716'); bodyG.addColorStop(0.5, '#170309'); bodyG.addColorStop(1, '#0c0206');
   bleedG = g.createLinearGradient(0, 0, 0, 34); bleedG.addColorStop(0, 'rgba(196,16,44,.34)'); bleedG.addColorStop(1, 'rgba(196,16,44,0)');
   const d = Math.min(V.dpr * V.scale0, 4);
-  capG = g.createLinearGradient(0, 0, 0, CGH); capG.addColorStop(0, '#fa3640'); capG.addColorStop(0.1, '#ee2e3e'); capG.addColorStop(CT / CGH, '#d9243a'); capG.addColorStop(1, '#bf0b2b');
+  capG = g.createLinearGradient(0, 0, 0, CGH); capG.addColorStop(0, '#fa3640'); capG.addColorStop(0.1, '#ee2e3e'); capG.addColorStop(CT / CGH, '#dc253b'); capG.addColorStop(1, '#bf0b2b');
+  edgeG = g.createLinearGradient(0, 0, 0, CT + 10); edgeG.addColorStop(0, 'rgba(120,0,28,0)'); edgeG.addColorStop((CT - 9) / (CT + 10), 'rgba(120,0,28,0)'); edgeG.addColorStop((CT + 1) / (CT + 10), 'rgba(120,0,28,.22)'); edgeG.addColorStop(1, 'rgba(120,0,28,.27)');
+  mg = radial(g, -3, -30, 58, [[0, '#ff6e68'], [0.34, '#f3193b'], [1, '#bd0b28']], -10, -42, 2); // one gradient for body and limbs: they are one silhouette
+  rimG = g.createLinearGradient(25, -50, -22, -10); rimG.addColorStop(0, 'rgba(255,228,208,.95)'); rimG.addColorStop(0.5, 'rgba(255,170,150,.3)'); rimG.addColorStop(1, 'rgba(255,140,120,.1)'); // warm rim, strongest on the moon side
+  lightG = radial(g, 8, -4, 38, [[0, 'rgba(255,70,80,.5)'], [1, 'rgba(255,70,80,0)']]);
+  sideG = g.createLinearGradient(4, 0, 34, 0); sideG.addColorStop(0, 'rgba(255,200,176,0)'); sideG.addColorStop(0.55, 'rgba(255,200,176,.26)'); sideG.addColorStop(1, 'rgba(255,200,176,0)');
   const pd = d * 1.15;
   spr = {
-    capD: d, body: bodySprite(pd), armN: limbSprite(pd, false), armF: limbSprite(pd, true), leg: legSprite(pd), drop: dropSprite(pd), token: tokenSprite(pd),
-    glow: softSprite(d * 0.6, 120, 120, [[0, 'rgba(255,42,63,.55)'], [0.5, 'rgba(255,42,63,.22)'], [1, 'rgba(255,42,63,0)']]),
+    capD: d, drop: dropSprite(pd), token: tokenSprite(pd),
+    glow: softSprite(d * 0.6, 150, 150, [[0, 'rgba(255,104,96,.62)'], [0.45, 'rgba(255,64,76,.27)'], [1, 'rgba(255,64,76,0)']]),
     shadow: softSprite(d, 60, 16, [[0, 'rgba(48,0,12,.62)'], [0.6, 'rgba(48,0,12,.3)'], [1, 'rgba(48,0,12,0)']]),
     flash: softSprite(d * 0.6, 80, 80, [[0, 'rgba(255,236,214,.9)'], [0.4, 'rgba(255,200,170,.35)'], [1, 'rgba(255,200,170,0)']]),
     pieces: buildPieces(d),
@@ -293,7 +286,7 @@ function updateFx(dt, ix, iy) {
 const FX_ARR = [FX.x, FX.y, FX.vx, FX.vy, FX.life, FX.max, FX.size, FX.rot, FX.vr, FX.grav, FX.kind, FX.col, FX.cl];
 function drawFx(x, front) {
   for (let i = 0; i < np; i++) {
-    const k = FX.kind[i]; if ((k === D_RING || k === D_SPARK || (k === D_DROP && FX.cl[i] === 2)) !== front) continue;
+    const k = FX.kind[i]; if ((k === D_DROP && FX.cl[i] === 2) !== front) continue;
     const px = FX.x[i], py = -FX.y[i], f = FX.life[i] / FX.max[i], s = FX.size[i];
     if (k === D_DROP) { const a = f < 0.3 ? f / 0.3 : 1, r = s * (f < 0.3 ? 0.5 + 0.5 * a : 1); x.globalAlpha = a; x.drawImage(spr.drop.c, px - r, py - r, r * 2, r * 2); x.globalAlpha = 1; }
     else if (k === D_DOT) { x.globalAlpha = Math.min(1, f * 3); x.fillStyle = COL[FX.col[i]]; x.beginPath(); x.arc(px, py, s * (0.4 + 0.6 * f), 0, TAU); x.fill(); x.globalAlpha = 1; }
@@ -305,6 +298,22 @@ function drawFx(x, front) {
   }
 }
 
+// the wall: the drop flattens against the pillar's side, slides down and leaves a wet streak
+const WALL = { on: false, has: false, x: 0, y0: 0, y1: 0 };
+function wallCheck(dt) {
+  let hit = -1;
+  if (phase !== 'dead' && S[1] === 1) for (let i = 0; i < 12; i++) { const p = 32 + 8 * i; if (Math.abs(S[2] - (S[p] - 14)) < 0.01 && S[3] < S[p + 2] - 12) { hit = p; break; } }
+  if (hit >= 0) {
+    const low = S[3] + 24;
+    if (!WALL.on) {
+      tc = 0; tLen = Math.min(tLen, 24); WALL.on = WALL.has = true; WALL.x = S[hit]; WALL.y0 = WALL.y1 = Math.min(low, S[hit + 2] - 4);
+      for (let i = 0, n = few(8); i < n; i++) spawn(D_DROP, S[2] + 12, low + rnd(-12, 12), rnd(-220, -50), rnd(-40, 150), rnd(0.4, 0.7), rnd(1.4, 3.2), 0, 1000, 1);
+      spawn(D_RING, S[2] + 14, low, 0, 0, 0.3, 24, 3); shake = Math.max(shake, RM ? 0 : 2.6); sfx.land(0.8);
+    }
+    WALL.y1 = Math.min(WALL.y1, low);
+  } else WALL.on = false;
+  mas.wl += ((hit >= 0 ? 1 : 0) - mas.wl) * Math.min(1, dt * 16);
+}
 // bugs that were popped: squash flat, then fall off
 const BF = Array.from({ length: 8 }, () => ({ on: false, x: 0, y: 0, vx: 0, vy: 0, rot: 0, vr: 0, t: 0, dir: 1 }));
 function updateBugFall(dt) { for (const b of BF) if (b.on) { b.t += dt; if (b.t > 0.14) { b.vy -= 1500 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.rot += b.vr * dt; if (b.y < -400) b.on = false; } } }
@@ -313,52 +322,72 @@ function updateBugFall(dt) { for (const b of BF) if (b.on) { b.t += dt; if (b.t 
 const TN = 192, TX = new Float32Array(TN), TY = new Float32Array(TN); let th = 0, tc = 0, tLen = 20, tEmit = 0, lastStain = 0;
 const trailPush = (x, y) => { TX[th] = x; TY[th] = y; th = (th + 1) % TN; if (tc < TN) tc++; };
 const trailAt = k => { const j = (th - 1 - Math.min(k, tc - 1) + TN * 2) % TN; return j; };
-const RP = new Float32Array(48);
+const TM = 9, TB = 12, RP = new Float32Array(2 * (TB + 1)), TL = new Float32Array(2 * (TM + 1)), TR = new Float32Array(2 * (TM + 1)); // ribbon points, its two edges
 function drawTrail(x, ix, iy, grounded, dt) {
-  tLen += ((grounded ? 20 : S[4] < 0 ? 58 : 78) - tLen) * (1 - Math.exp(-dt * (grounded ? 20 : 6))); // ribbon length in world units
+  tLen += ((grounded ? 22 : S[4] < 0 ? 54 : 72) - tLen) * (1 - Math.exp(-dt * (grounded ? 20 : 11))); // ribbon length in world units
   if (tc < 3) return;
-  const N = 9, w0 = 5 + 10 * clamp((tLen - 20) / 50, 0, 1), step = tLen / N, prof = u => Math.pow(1 - Math.pow(u, 2.4), 0.6), o = RP;
-  let ax = (o[0] = ix - 14), ay = (o[1] = iy + 20), acc = 0, k = 1;
-  for (let i = 0; i < tc && k <= N; i++) { // points spaced evenly along the path the drop has taken
-    const j = (th - 1 - i + TN) % TN, qx = TX[j] - 14, qy = TY[j] + 20, d = Math.hypot(qx - ax, qy - ay);
-    if (d > 1e-6) while (k <= N && acc + d >= k * step) { const t = (k * step - acc) / d; o[2 * k] = ax + (qx - ax) * t; o[2 * k + 1] = ay + (qy - ay) * t; k++; }
+  const air = clamp((tLen - 24) / 30, 0, 1), w0 = 8 + 17 * air, step = tLen / TM, o = RP, wob = RM ? 0 : air * 3.4;
+  let ax = (o[0] = ix - 13), ay = (o[1] = iy + 4 + 16.5 * air), acc = 0, k = 1; // fat smear at the feet on the ground, a ribbon from the back in the air
+  for (let i = 0; i < tc && k <= TB; i++) { // points spaced evenly along the path the drop has taken
+    const j = (th - 1 - i + TN) % TN, qx = TX[j] - 13, qy = TY[j] + 4 + 16.5 * air, d = Math.hypot(qx - ax, qy - ay);
+    if (d > 1e-6) while (k <= TB && acc + d >= k * step) { const t = (k * step - acc) / d; o[2 * k] = ax + (qx - ax) * t; o[2 * k + 1] = ay + (qy - ay) * t; k++; }
     acc += d; ax = qx; ay = qy;
   }
-  for (; k <= N; k++) { o[2 * k] = ax; o[2 * k + 1] = ay; }
-  const wob = RM ? 0 : clamp((tLen - 30) / 40, 0, 1) * 2.8; // the airborne ribbon wobbles a little, like something wet
-  if (wob) for (let q = N; q >= 2; q--) { let dx = o[2 * q] - o[2 * q - 2], dy = o[2 * q + 1] - o[2 * q - 1]; const l = Math.hypot(dx, dy) || 1, f = Math.sin(anim * 12 - q * 1.25) * wob * q / N; o[2 * q] -= dy / l * f; o[2 * q + 1] += dx / l * f; }
-  x.fillStyle = COL[0]; x.beginPath();
-  const side = (s, k) => { const a = Math.max(0, k - 1), b = Math.min(N, k + 1); let dx = o[2 * b] - o[2 * a], dy = o[2 * b + 1] - o[2 * a + 1]; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l; const w = w0 * prof(k / (N + 0.3)) * 0.5 * s; return [o[2 * k] - dy * w, -(o[2 * k + 1] + dx * w)]; };
-  let p = side(1, 0); x.moveTo(p[0], p[1]);
-  for (let k = 1; k <= N; k++) { const q = side(1, k), m = side(1, k - 1); x.quadraticCurveTo(m[0], m[1], (m[0] + q[0]) / 2, (m[1] + q[1]) / 2); }
-  p = side(-1, N); x.lineTo(p[0], p[1]);
-  for (let k = N - 1; k >= 0; k--) { const q = side(-1, k), m = side(-1, k + 1); x.quadraticCurveTo(m[0], m[1], (m[0] + q[0]) / 2, (m[1] + q[1]) / 2); }
+  for (; k <= TB; k++) { o[2 * k] = ax; o[2 * k + 1] = ay; }
+  for (let pass = 0; pass < 3; pass++) { // round every corner off, bounces included
+    let px = o[0], py = o[1];
+    for (let q = 1; q < TB; q++) { const cx = o[2 * q], cy = o[2 * q + 1]; o[2 * q] = 0.25 * px + 0.5 * cx + 0.25 * o[2 * q + 2]; o[2 * q + 1] = 0.25 * py + 0.5 * cy + 0.25 * o[2 * q + 3]; px = cx; py = cy; }
+  }
+  if (wob) for (let q = TB; q >= 2; q--) { const dx = o[2 * q] - o[2 * q - 2], dy = o[2 * q + 1] - o[2 * q - 1], l = Math.hypot(dx, dy) || 1, f = Math.sin(anim * 10 - q * 1.1) * wob * Math.min(1, q / 5); o[2 * q] -= dy / l * f; o[2 * q + 1] += dx / l * f; }
+  const hw = q => { const u = q / (TM + 0.4); return w0 * 0.5 * Math.pow(1 - Math.pow(u, 2.2), 0.7) * (1 + 0.2 * air * Math.sin(q * 1.7 - anim * 7)); }; // thick at the body, thinner, a little lumpy
+  for (let q = 0; q <= TM; q++) {
+    const a = Math.max(0, q - 1), b = Math.min(TM, q + 1); let dx = o[2 * b] - o[2 * a], dy = o[2 * b + 1] - o[2 * a + 1]; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+    const w = hw(q); TL[2 * q] = o[2 * q] - dy * w; TL[2 * q + 1] = o[2 * q + 1] + dx * w; TR[2 * q] = o[2 * q] + dy * w; TR[2 * q + 1] = o[2 * q + 1] - dx * w;
+  }
+  x.fillStyle = COL[0]; x.beginPath(); x.moveTo(TL[0], -TL[1]);
+  for (let q = 1; q <= TM; q++) x.quadraticCurveTo(TL[2 * q - 2], -TL[2 * q - 1], (TL[2 * q - 2] + TL[2 * q]) / 2, -(TL[2 * q - 1] + TL[2 * q + 1]) / 2);
+  { const dx = o[2 * TM] - o[2 * TM - 2], dy = o[2 * TM + 1] - o[2 * TM - 1], l = Math.hypot(dx, dy) || 1, r = Math.max(2.2, hw(TM) * 2.2);
+    x.lineTo(TL[2 * TM], -TL[2 * TM + 1]); x.quadraticCurveTo(o[2 * TM] + dx / l * r, -(o[2 * TM + 1] + dy / l * r), TR[2 * TM], -TR[2 * TM + 1]); } // round end
+  for (let q = TM - 1; q >= 0; q--) x.quadraticCurveTo(TR[2 * q + 2], -TR[2 * q + 3], (TR[2 * q + 2] + TR[2 * q]) / 2, -(TR[2 * q + 3] + TR[2 * q + 1]) / 2);
   x.closePath(); x.fill();
-  x.beginPath(); x.arc(o[2 * N], -o[2 * N + 1], w0 * 0.2, 0, TAU); x.fill(); // a round bulb on the tail end
-  x.strokeStyle = 'rgba(255,143,128,.45)'; x.lineWidth = 1.3; x.lineCap = 'round'; x.beginPath(); // a wet glint along the ribbon
-  for (let k = 0; k < N - 2; k++) { const w = w0 * prof(k / (N + 0.3)) * 0.2, a = k ? 'lineTo' : 'moveTo'; x[a](o[2 * k] - 1, -(o[2 * k + 1] + w)); }
-  x.stroke();
-  if ((tEmit += dt) > (RM ? 0.09 : 0.03) && (!grounded || tLen > 24)) { // beads break off the tail
-    tEmit = 0; spawn(D_DROP, o[2 * N] + rnd(-2, 2), o[2 * N + 1] + rnd(-2, 2), rnd(-30, 5), rnd(-8, 30), rnd(0.45, 0.75), rnd(1.6, 3.8), 0, 700);
+  for (let n = 0; n < 2; n++) { // the ribbon breaks up into round blobs
+    const q = TM + 1 + n * 2, r = w0 * (0.2 - n * 0.07) * (grounded ? 0.7 : 1) * (1 + 0.15 * Math.sin(anim * 9 + n * 2));
+    x.beginPath(); x.arc(o[2 * q], -o[2 * q + 1], r, 0, TAU); x.fill();
+  }
+  if (air > 0.2) { // a wet glint along the ribbon
+    x.strokeStyle = 'rgba(255,170,150,.28)'; x.lineWidth = 1.4; x.lineCap = 'round'; x.beginPath();
+    for (let q = 1; q < TM - 2; q++) { const a = q > 1 ? 'lineTo' : 'moveTo'; x[a]((o[2 * q] + TL[2 * q]) / 2 - 0.6, -(o[2 * q + 1] + TL[2 * q + 1]) / 2); }
+    x.stroke();
+  } else { x.fillStyle = 'rgba(255,170,150,.4)'; x.beginPath(); x.ellipse(o[0] - 7, -(o[1] + 1.6), 5.5, 0.9, 0, 0, TAU); x.fill(); }
+  if ((tEmit += dt) > (RM ? 0.12 : 0.06) && air > 0.4) { // beads break off the tail
+    tEmit = 0; spawn(D_DROP, o[2 * TB] + rnd(-2, 2), o[2 * TB + 1] + rnd(-2, 2), rnd(-30, 5), rnd(-8, 30), rnd(0.45, 0.75), rnd(1.6, 3.4), 0, 700);
   }
 }
 
 // ---------------------------------------------------------------- the mascot
-const mas = { phase: 0, sq: 0, sqv: 0, blinkAt: 2, blinkT: -1, happy: 0, hx: 0, hy: 0, hvx: 0, hvy: 0, aN: 0.3, aF: -0.3, gx: 1, gy: 0, lean: 0, fl: 0 };
-const HAT_TIP = [8.6, -11.8];
+const mas = { phase: 0, sq: 0, sqv: 0, blinkAt: 2, blinkT: -1, happy: 0, hx: 0, hy: 0, hvx: 0, hvy: 0, aN: 0.3, aF: -0.3, gx: 1, gy: 0, lean: 0, fl: 0, wl: 0 };
+const HAT_TIP = [9, -17]; // where the tip of the hat rests; the spring moves it
 let hatObj = { on: false, x: 0, y: 0, vx: 0, vy: 0, rot: 0, vr: 0, t: 0, rest: false };
 const BUG_BODY = new Path2D('M-62-10a62 66 0 0 1 124 0q-62 16-124 0z'), BUG_WING = new Path2D('M4-75Q14-40 6-6'), BUG_GLOSS = new Path2D('M22-66a52 52 0 0 1 32 40');
-let hatG = null;
+let hatG = null, HXV = 0, HYV = 0;
+const BODYP = new Path2D('M0 -55C14.6 -55 25 -44.4 25 -31C25 -17.6 14.6 -7 0 -7C-14.6 -7 -25 -17.6 -25 -31C-25 -44.4 -14.6 -55 0 -55Z'); // a ball, widest in the middle, broad round top
+const OUTSIDE = new Path2D(); OUTSIDE.rect(-300, -300, 600, 600); OUTSIDE.addPath(BODYP); // with 'evenodd': everything but the body
+function limb(x, x0, y0, r0, x1, y1, r1) { // a tapered capsule (x is a context or a Path2D): the plump arms and legs
+  const dx = x1 - x0, dy = y1 - y0, l = Math.hypot(dx, dy) || 1, a = Math.atan2(dy, dx), b = Math.acos(clamp((r0 - r1) / l, -1, 1));
+  x.moveTo(x1 + r1 * Math.cos(a - b), y1 + r1 * Math.sin(a - b)); x.arc(x1, y1, r1, a - b, a + b, false);
+  x.lineTo(x0 + r0 * Math.cos(a + b), y0 + r0 * Math.sin(a + b)); x.arc(x0, y0, r0, a + b, a - b + TAU, false); x.closePath();
+}
 function updateMascot(dt, S) {
   const m = mas, vy = S[4], gr = S[5] === 1, sp = S[6];
   m.phase += dt * (5.5 + clamp((sp - 180) / 160, 0, 1) * 1.6) * TAU * (gr ? 1 : 0.15);
-  const t = anim, s = Math.sin(m.phase), tx = -S[6] * 0.017, ty = vy * 0.0135;
+  const t = anim, s = Math.sin(m.phase), tx = -sp * 0.034 + (gr ? s * 2.4 : 0), ty = vy * 0.021 + (gr ? -Math.abs(s) * 6 : 0); // the hat tip trails the run and lags the jump
   for (let n = Math.ceil(dt * 240), h = dt / n; n > 0; n--) { // springs, in small steps so a slow frame cannot blow them up
     m.sqv += (-520 * m.sq - 20 * m.sqv) * h; m.sq += m.sqv * h;
-    m.hvx += ((tx - m.hx) * 300 - m.hvx * 11) * h; m.hvy += ((ty - m.hy) * 300 - m.hvy * 11) * h; m.hx += m.hvx * h; m.hy += m.hvy * h;
+    m.hvx += ((tx - m.hx) * 260 - m.hvx * 9) * h; m.hvy += ((ty - m.hy) * 260 - m.hvy * 9) * h; m.hx += m.hvx * h; m.hy += m.hvy * h;
   }
   let tn, tf;
-  if (gr) { tn = 0.3 + 0.78 * s; tf = -0.3 - 0.78 * s; }
+  if (m.wl > 0.5) { tn = PI - 1.5 + Math.sin(t * 26) * 0.3; tf = -(PI - 0.4) + Math.sin(t * 26 + 1) * 0.12; }
+  else if (gr) { tn = 0.5 + 0.55 * s; tf = -0.5 - 0.55 * s; }
   else if (vy > 0) { tn = PI - 0.72 + Math.sin(t * 20) * 0.08; tf = -(PI - 0.72) + Math.sin(t * 20 + 1) * 0.08; }
   else { const w = Math.sin(t * 34) * 0.36; tn = PI - 1.05 + w; tf = -(PI - 1.05) - w; }
   const f = Math.min(1, dt * 22); m.aN += (tn - m.aN) * f; m.aF += (tf - m.aF) * f;
@@ -367,48 +396,68 @@ function updateMascot(dt, S) {
   if (m.happy > 0) m.happy -= dt;
   if (t >= m.blinkAt && m.blinkT < 0) m.blinkT = 0;
   if (m.blinkT >= 0) { m.blinkT += dt; if (m.blinkT > 0.13) { m.blinkT = -1; m.blinkAt = t + 2.2 + Math.random() * 3.2; } }
-  m.hx = clamp(m.hx, -9, 7); m.hy = clamp(m.hy, -9.5, 9);
+  m.hx = clamp(m.hx, -17, 8); m.hy = clamp(m.hy, -12, 13);
 }
-function drawHat(x, tx, ty) { // origin = middle of the band
-  x.fillStyle = 'rgba(70,0,18,.32)'; x.beginPath(); x.ellipse(0, 2.2, 9.8, 2.2, 0, 0, TAU); x.fill();
-  x.fillStyle = hatG; x.beginPath(); x.moveTo(-8.8, -1.5); x.quadraticCurveTo(-8 + tx * 0.1, -9.5 + ty * 0.4, tx, ty); x.quadraticCurveTo(6 + tx * 0.4, -5.5 + ty * 0.5, 8.8, -1.5); x.closePath(); x.fill();
-  x.fillStyle = '#fff6ee'; x.beginPath(); x.roundRect(-10, -3.1, 20, 5.4, 2.7); x.fill();
-  x.fillStyle = 'rgba(190,120,120,.28)'; x.beginPath(); x.roundRect(-9, 0.1, 18, 2, 1); x.fill();
-  x.fillStyle = '#f0d6cf'; x.beginPath(); x.arc(tx, ty, 3.8, 0, TAU); x.fill(); x.fillStyle = '#fffaf6'; x.beginPath(); x.arc(tx - 0.5, ty - 0.5, 3.1, 0, TAU); x.fill();
+function drawHat(x, tx, ty) { // origin = middle of the band; a real horn that bends over and ends in the pom-pom
+  x.fillStyle = 'rgba(70,0,18,.32)'; x.beginPath(); x.ellipse(0, 3.6, 13, 2.8, 0, 0, TAU); x.fill();
+  const bx = 0, by = -2, cx = -2.5 + tx * 0.16, cy = ty * 0.78 - 1; // base, bend, tip
+  const pt = (t, side) => { const u = 1 - t, px = u * u * bx + 2 * u * t * cx + t * t * tx, py = u * u * by + 2 * u * t * cy + t * t * ty, dx = 2 * u * (cx - bx) + 2 * t * (tx - cx), dy = 2 * u * (cy - by) + 2 * t * (ty - cy), l = Math.hypot(dx, dy) || 1, h = 11.6 * Math.pow(u, 0.8) * side; HXV = px + dy / l * h; HYV = py - dx / l * h; };
+  x.fillStyle = hatG; x.beginPath(); pt(0, 1); x.moveTo(HXV, HYV);
+  for (let n = 1; n <= 12; n++) { pt(n / 12, 1); x.lineTo(HXV, HYV); }
+  for (let n = 11; n >= 0; n--) { pt(n / 12, -1); x.lineTo(HXV, HYV); }
+  x.closePath(); x.fill();
+  x.strokeStyle = 'rgba(255,128,128,.6)'; x.lineWidth = 1.7; x.lineCap = 'round'; x.beginPath(); // the hat's own highlight, along the bend
+  for (let n = 1; n <= 7; n++) { pt(n / 10, 0.52); x[n > 1 ? 'lineTo' : 'moveTo'](HXV, HYV); } x.stroke();
+  x.fillStyle = '#fff7ef'; x.beginPath(); x.roundRect(-13.4, -3.7, 26.8, 7.4, 3.7); x.fill(); // the thick, fluffy band
+  for (let n = 0; n < 7; n++) { x.beginPath(); x.arc(-11.4 + n * 3.8, -3.2 + (n & 1) * 0.5, 2.5, 0, TAU); x.arc(-11.4 + n * 3.8, 3.2 - (n & 1) * 0.5, 2.5, 0, TAU); x.fill(); }
+  x.fillStyle = 'rgba(205,140,140,.3)'; x.beginPath(); x.roundRect(-12, 0.8, 24, 2.4, 1.2); x.fill();
+  x.fillStyle = '#ecd0ca'; x.beginPath(); x.arc(tx + 0.5, ty + 0.9, 5.7, 0, TAU); x.fill(); // pom-pom
+  x.fillStyle = '#fffaf6'; x.beginPath(); for (let n = 0; n < 6; n++) { const a = n * 1.047 + 0.4; x.moveTo(tx + Math.cos(a) * 3.3 + 2.5, ty + Math.sin(a) * 3.3); x.arc(tx + Math.cos(a) * 3.3, ty + Math.sin(a) * 3.3, 2.5, 0, TAU); } x.moveTo(tx + 4.4, ty); x.arc(tx, ty, 4.4, 0, TAU); x.fill();
 }
 function drawMascot(x, ix, iy, S) {
-  const m = mas, vy = S[4], gr = S[5] === 1, s = Math.sin(m.phase), c = Math.cos(m.phase);
-  const stretch = vy > 0 ? 0.17 * clamp(vy / 560, 0, 1) : 0.1 * clamp(-vy / 900, 0, 1);
-  const sy = (1 + stretch) * (1 - clamp(m.sq, -0.3, 0.4)), sx = clamp(1 / sy, 0.8, 1.32);
-  x.save(); x.translate(ix, -iy); x.rotate(m.lean); x.scale(sx, sy);
-  // legs
-  const bob = gr ? -Math.abs(s) * 1.5 : 0;
-  for (let i = 0; i < 2; i++) {
-    const ph = i ? -1 : 1, lx = i ? 10.6 : -8.2;
-    let ox, oy;
-    if (gr) { ox = c * ph * 3.6; oy = Math.max(0, s * ph) * 4.2; } else if (vy > 0) { ox = ph * 1.2; oy = 2.4 + i * 1.2; } else { ox = ph * 3.4; oy = 1.6; }
-    put(x, spr.leg, lx + ox, -oy);
+  const m = mas, vy = S[4], gr = S[5] === 1, s = Math.sin(m.phase), c = Math.cos(m.phase), wl = m.wl;
+  const stretch = vy > 0 ? 0.1 * clamp(vy / 560, 0, 1) : 0.06 * clamp(-vy / 900, 0, 1);
+  const sy = (1 + stretch) * (1 - clamp(m.sq, -0.3, 0.4)) * (1 + 0.08 * wl), sx = clamp(1 / sy, 0.8, 1.32) * (1 - 0.2 * wl);
+  x.save(); x.translate(ix - 6 * wl, -iy); x.rotate(m.lean * (1 - wl)); x.scale(sx, sy);
+  const bob = gr ? -Math.abs(s) * 1.5 : 0; x.translate(0, bob);
+  const sil = new Path2D(BODYP); // body, legs and arms are ONE silhouette: one fill, one gradient, no outline between the parts
+  for (let i = 0; i < 2; i++) { // legs: short and plump
+    const ph = i ? -1 : 1, lx = i ? 11.2 : -9.2; let ox, oy;
+    if (wl > 0.5) { ox = Math.sin(anim * 30 + i * 2) * 2.4; oy = 2 + (1 + Math.sin(anim * 30 + i * 2)) * 1.5; } else if (gr) { ox = c * ph * 3.6; oy = Math.max(0, s * ph) * 4.2; } else if (vy > 0) { ox = ph * 1.2; oy = 2.4 + i * 1.2; } else { ox = ph * 3.4; oy = 1.6; }
+    const fy = -oy - bob;
+    limb(sil, lx, -13, 6, lx + ox, fy - 5.2, 5.2); sil.moveTo(lx + ox + 8.8, fy - 4.4); sil.ellipse(lx + ox + 1.6, fy - 4.4, 7.2, 4.4, 0, 0, TAU); sil.closePath();
   }
-  // both arms sit behind the body, so they grow out of its edge
-  x.save(); x.translate(20.2, -28.5 + bob); x.rotate(m.aF); put(x, spr.armF, 0, 0); x.restore();
-  x.save(); x.translate(-19.8, -28.5 + bob); x.rotate(m.aN); put(x, spr.armN, 0, 0); x.restore();
-  x.save(); x.translate(0, bob); put(x, spr.body, 0, 0);
+  const arm = [0, 0, 0, 0];
+  for (let i = 0; i < 2; i++) { // arms grow out of the sides and hang like sausages, no joint
+    const px = i ? 22.6 : -22.6, ang = i ? m.aF : m.aN, L = 18, ex = px - Math.sin(ang) * L, ey = -31 + Math.cos(ang) * L;
+    limb(sil, px, -31, 5.1, ex, ey, 4.1); arm[2 * i] = (px * 2 + ex) / 3; arm[2 * i + 1] = (-31 * 2 + ey) / 3;
+  }
+  x.lineJoin = 'round'; x.strokeStyle = rimG; x.lineWidth = 2.8; x.stroke(sil); // thin warm rim light, outside the silhouette: strongest on the moon side
+  x.fillStyle = mg; x.fill(sil);
+  x.save(); x.clip(sil);
+  x.fillStyle = lightG; x.fillRect(-45, -60, 90, 62); x.fillStyle = sideG; x.fillRect(0, -60, 45, 62); // light bounced up from the ground, and light from the moon
+  x.restore();
+  x.lineCap = 'round'; x.strokeStyle = 'rgba(255,218,208,.92)'; x.lineWidth = 3.8; x.beginPath(); x.moveTo(-20.6, -28.5); x.quadraticCurveTo(-19.6, -43, -10.5, -49.6); x.stroke(); // the picture's highlight arc
+  x.fillStyle = 'rgba(255,218,208,.9)'; x.beginPath(); x.arc(-21.2, -21, 2, 0, TAU); x.fill();
+  x.strokeStyle = 'rgba(255,150,134,.17)'; x.lineWidth = 2.8; x.beginPath(); x.moveTo(-13, -10.4); x.quadraticCurveTo(0, -7.2, 14, -11.2); x.stroke(); // soft light along the bottom
+  x.fillStyle = 'rgba(255,214,204,.5)'; x.beginPath(); for (let i = 0; i < 2; i++) { x.moveTo(arm[2 * i] - 1 + 0.9, arm[2 * i + 1]); x.ellipse(arm[2 * i] - 1.2, arm[2 * i + 1], 0.9, 2.4, 0, 0, TAU); } x.fill();
   // face: three quarters, turned to the right
-  const fx = 3.8, bl = m.blinkT >= 0 ? Math.sin(m.blinkT / 0.13 * PI) : 0, ey = -36.4 + m.gy * 0.7, ex = m.gx * 0.8;
+  const fx = 4.4 + 3.4 * wl, bl = m.blinkT >= 0 ? Math.sin(m.blinkT / 0.13 * PI) : 0, ey = -37.4 + m.gy * 0.7, ex = m.gx * 0.8 + 2.4 * wl, er = 1 + 0.5 * wl;
   x.fillStyle = '#12030a';
   for (let i = 0; i < 2; i++) {
-    const cx = fx + (i ? 8.7 : -8.2) + ex, ry = 2.55 * (1 - 0.9 * bl);
-    x.beginPath(); x.ellipse(cx, ey, 2.15 - (i ? 0 : 0.15), ry, 0, 0, TAU); x.fill();
-    if (bl < 0.5) { x.fillStyle = '#fff'; x.beginPath(); x.arc(cx - 0.7, ey - 0.95, 0.85, 0, TAU); x.fill(); x.globalAlpha = 0.6; x.beginPath(); x.arc(cx + 0.75, ey + 0.8, 0.4, 0, TAU); x.fill(); x.globalAlpha = 1; x.fillStyle = '#12030a'; }
+    const cx = fx + (i ? 9.4 : -9) + ex, ry = 2.8 * er * (1 - 0.9 * bl);
+    x.beginPath(); x.ellipse(cx, ey, 2.4 * er - (i ? 0 : 0.15), ry, 0, 0, TAU); x.fill();
+    if (bl < 0.5) { x.fillStyle = '#fff'; x.beginPath(); x.arc(cx - 0.8, ey - 1.05 * er, 0.95 * er, 0, TAU); x.fill(); x.globalAlpha = 0.6; x.beginPath(); x.arc(cx + 0.85, ey + 0.9 * er, 0.45, 0, TAU); x.fill(); x.globalAlpha = 1; x.fillStyle = '#12030a'; }
   }
-  const mx = fx + 0.4 + ex * 0.6, my = -30.8 + m.gy * 0.4;
+  const mx = fx + 0.5 + ex * 0.6, my = -31.2 + m.gy * 0.4;
   if (m.happy > 0) {
-    x.fillStyle = '#2a010b'; x.beginPath(); x.moveTo(mx - 3.6, my - 1); x.quadraticCurveTo(mx, my + 0.3, mx + 3.6, my - 1); x.quadraticCurveTo(mx + 2.8, my + 4.2, mx, my + 4.2); x.quadraticCurveTo(mx - 2.8, my + 4.2, mx - 3.6, my - 1); x.fill();
-    x.fillStyle = '#ff6f78'; x.beginPath(); x.ellipse(mx, my + 3.2, 1.7, 0.9, 0, 0, TAU); x.fill();
-  } else if (!gr && vy < -80) { x.fillStyle = '#2a010b'; x.beginPath(); x.ellipse(mx, my + 0.8, 1.9, 2.5, 0, 0, TAU); x.fill(); }
-  else { x.strokeStyle = '#3a0211'; x.lineWidth = 1.35; x.lineCap = 'round'; x.beginPath(); x.moveTo(mx - 2.7, my); x.lineTo(mx + 2.7, my); x.stroke(); }
-  if (HAT) { x.save(); x.translate(2.4, -46.6); x.rotate(0.3); drawHat(x, HAT_TIP[0] + m.hx, HAT_TIP[1] + m.hy); x.restore(); }
-  x.restore(); x.restore();
+    x.fillStyle = '#2a010b'; x.beginPath(); x.moveTo(mx - 4, my - 1); x.quadraticCurveTo(mx, my + 0.3, mx + 4, my - 1); x.quadraticCurveTo(mx + 3.1, my + 4.6, mx, my + 4.6); x.quadraticCurveTo(mx - 3.1, my + 4.6, mx - 4, my - 1); x.fill();
+    x.fillStyle = '#ff6f78'; x.beginPath(); x.ellipse(mx, my + 3.5, 1.9, 1, 0, 0, TAU); x.fill();
+  } else if (wl > 0.3) { x.fillStyle = '#2a010b'; x.beginPath(); x.ellipse(mx, my + 1.2, 2.3, 3, 0, 0, TAU); x.fill(); }
+  else if (!gr && vy < -80) { x.fillStyle = '#2a010b'; x.beginPath(); x.ellipse(mx, my + 0.8, 2.1, 2.8, 0, 0, TAU); x.fill(); }
+  else { x.strokeStyle = '#3a0211'; x.lineWidth = 1.5; x.lineCap = 'round'; x.beginPath(); x.moveTo(mx - 3.3, my); x.lineTo(mx + 3.3, my); x.stroke(); }
+  if (HAT) { x.save(); x.translate(3.2, -53.4); x.rotate(0.3); drawHat(x, HAT_TIP[0] + m.hx, HAT_TIP[1] + m.hy); x.restore(); }
+  x.restore();
 }
 function drawBug(x, bx, top, dir, t, sx, sy, rot, ph) {
   x.save(); x.translate(bx, -top + 1.4); if (rot) x.rotate(rot); x.scale(0.38 * (dir > 0 ? -1 : 1) * sx, 0.38 * sy);
@@ -466,7 +515,16 @@ function render(alpha, dt) {
     g.fillStyle = bleedG; g.fillRect(a, 12, x1 - a, 34);
     g.translate(0, top);
     if (x1 - x0 > 900) drawStartCap(x0, x1, top, vl, vr);
-    else { const k = ensureCap(i, x1 - x0); g.drawImage(k.c, x0 - CM, -top - CM, k.c.width / k.d, k.c.height / k.d); }
+    else {
+      const k = ensureCap(i, x1 - x0); g.drawImage(k.c, x0 - CM, -top - CM, k.c.width / k.d, k.c.height / k.d);
+      for (const q of GR) if (q.i === i && Math.abs(q.w - (x1 - x0)) < 1.5) drawGrow(q, x0, top);
+    }
+  }
+  if (WALL.has) for (let i = 0; i < 12; i++) { // the wet streak the wall hit left on the pillar's side
+    const p = 32 + 8 * i; if (Math.abs(S[p] - WALL.x) > 0.5) continue;
+    const xw = WALL.x + 3.4, a = -Math.min(WALL.y0, S[p + 2] - 4), b = -WALL.y1;
+    g.fillStyle = '#e0102f'; g.beginPath(); limb(g, xw, a, 3.9, xw, Math.max(b, a + 0.1), 2.5); g.fill();
+    g.fillStyle = 'rgba(255,150,140,.5)'; g.fillRect(xw - 2, a + 1, 1.1, Math.max(0, b - a - 4));
   }
   // items, bugs
   for (let j = 0; j < 48; j++) {
@@ -486,8 +544,8 @@ function render(alpha, dt) {
   // the mascot
   if (status !== 2) {
     if (under === under) put(g, spr.shadow, ix + 2, -under - 0.5, (1 - clamp((iy - under) / 60, 0, 1)) * 0.9);
+    put(g, spr.glow, ix, -(iy + 26), 1);
     drawTrail(g, ix, iy, S[5] === 1, dt);
-    put(g, spr.glow, ix, -(iy + 24), 1);
     drawMascot(g, ix, iy, S);
   }
   if (hatObj.on) { g.save(); g.translate(hatObj.x, -hatObj.y); g.rotate(hatObj.rot); drawHat(g, HAT_TIP[0], HAT_TIP[1] + (hatObj.rest ? 0 : -4 + Math.sin(hatObj.t * 9) * 3)); g.restore(); }
@@ -512,8 +570,8 @@ const ptrs = new Set(), keys = new Set();
 const isHeld = () => ptrs.size + keys.size > 0;
 
 function resetFx() {
-  np = 0; tc = 0; th = 0; hatObj.on = false; for (const b of BF) b.on = false; tLen = 20;
-  Object.assign(mas, { sq: 0, sqv: 0, hx: 0, hy: 0, hvx: 0, hvy: 0, happy: 0, aN: 0.3, aF: -0.3, lean: 0.06 }); shake = 0; V.camY = 0; V.vw = 360; streak = 0;
+  np = 0; tc = 0; th = 0; GR.length = 0; WALL.on = WALL.has = false; hatObj.on = false; for (const b of BF) b.on = false; tLen = 20;
+  Object.assign(mas, { sq: 0, sqv: 0, hx: 0, hy: 0, hvx: 0, hvy: 0, happy: 0, aN: 0.3, aF: -0.3, lean: 0.06, wl: 0 }); shake = 0; V.camY = 0; V.vw = 360; streak = 0;
 }
 function setHint(t) { if (t) el.hintText.textContent = t; el.hint.classList.toggle('off', !t); }
 function setScore(n) { if (n !== lastScore) { lastScore = n; el.score.textContent = fmt(n); } }
@@ -540,7 +598,7 @@ function die() {
   for (let i = 0, n = few(32); i < n; i++) { const a = Math.random() * TAU, sp = rnd(110, 520) * (i < 8 ? 0.55 : 1); spawn(D_DROP, x + rnd(-7, 7), y + rnd(-9, 9), Math.cos(a) * sp, Math.abs(Math.sin(a)) * sp * 0.8 + 110, rnd(1.7, 2.6), i < 8 ? rnd(5.5, 8.5) : rnd(2.6, 6.2), 0, 1500, 2); }
   for (let i = 0, n = few(10); i < n; i++) { const a = Math.random() * TAU, sp = rnd(60, 220); spawn(D_DOT, x, y, Math.cos(a) * sp, Math.sin(a) * sp + 60, rnd(0.4, 0.8), rnd(1.2, 2.6), 0, 900); }
   spawn(D_RING, x, y, 0, 0, 0.5, 52, 3); spawn(D_RING, x, y, 0, 0, 0.34, 30, 4); spawn(D_FLASH, x, y, 0, 0, 0.32, 48);
-  if (HAT) Object.assign(hatObj, { on: true, x: x + 2, y: S[3] + 49, vx: rnd(10, 40), vy: 150, rot: 0.3, vr: 0, t: 0, rest: false });
+  if (HAT) Object.assign(hatObj, { on: true, x: x + 2, y: S[3] + 56, vx: rnd(10, 40), vy: 150, rot: 0.3, vr: 0, t: 0, rest: false });
   shake = RM ? 0 : 6; sfx.burst();
 }
 function onEvents(ev) {
@@ -560,8 +618,8 @@ function onEvents(ev) {
     const q = 128 + 3 * j; if (prev[q + 2] !== 1 || S[q + 2] !== 2) continue;
     const ix = S[q], iy = S[q + 1], now = performance.now();
     streak = now - streakAt < 1500 ? streak + 1 : 0; streakAt = now; sfx.collect(streak);
-    spawn(D_RING, ix, iy, 0, 0, 0.4, 24, 4); spawn(D_FLASH, ix, iy, 0, 0, 0.26, 24);
-    for (let i = 0, n = few(8); i < n; i++) { const a = Math.random() * TAU; spawn(D_SPARK, ix + Math.cos(a) * 8, iy + Math.sin(a) * 8, Math.cos(a) * 170, Math.sin(a) * 170, rnd(0.32, 0.5), rnd(3.2, 5.6), 4); }
+    spawn(D_RING, ix, iy, 0, 0, 0.42, 26, 4); spawn(D_FLASH, ix, iy, 0, 0, 0.26, 22);
+    for (let i = 0, n = few(4); i < n; i++) { const a = Math.random() * TAU; spawn(D_SPARK, ix + Math.cos(a) * 12, iy + Math.sin(a) * 12, Math.cos(a) * 110, Math.sin(a) * 110, rnd(0.3, 0.44), rnd(3, 4.6), 4); }
     el.score.animate?.([{ transform: 'scale(1)' }, { transform: 'scale(1.16)' }, { transform: 'scale(1)' }], { duration: 240, easing: 'ease-out' });
   }
   if (ev & 8) for (let i = 0; i < 12; i++) {
@@ -605,17 +663,36 @@ function frame(now) {
     if (!RM && Math.random() < 0.7) spawn(D_DROP, S[2] - 10, top + 1, rnd(-70, -10), rnd(60, 140), rnd(0.3, 0.55), rnd(1.1, 2.3), 0, 900, 1);
   }
   if (hatObj.on && !hatObj.rest) { const h = hatObj; h.t += dt; h.vy = Math.max(h.vy - 900 * dt, -95); h.vx *= 1 - dt * 0.8; h.x += (h.vx + Math.sin(h.t * 5) * 42) * dt; const y0 = h.y; h.y += h.vy * dt; h.rot = 0.3 + Math.sin(h.t * 5 + 1) * 0.55; const t = groundAt(h.x, y0 - 3, h.y - 3); if (t === t) { h.y = t + 3; h.rest = true; h.rot = 0.22; } if (h.y < -500) h.on = false; }
-  drips(dt, ix);
+  growDrips(dt, ix); wallCheck(dt);
   setScore(Math.floor(S[9]));
   render(alpha, dt);
 }
 let dripT = 0;
-function drips(dt, ix) { // now and then a bulb lets go of a drop
-  if ((dripT -= dt) > 0 || phase === 'dead') return; dripT = RM ? 1.2 : rnd(0.18, 0.4);
-  const i = (Math.random() * 12) | 0, p = 32 + 8 * i, k = caps[i];
-  if (!k.drips.length || S[p + 1] < ix - 200 || S[p] > ix + 600 || S[p + 1] - S[p] > 900) return;
-  const d = k.drips[(Math.random() * k.drips.length) | 0];
-  if (d.L > 14) spawn(D_DROP, S[p] + d.cx, S[p + 2] - CT - d.L + d.r, rnd(-3, 3), -10, rnd(0.7, 1.1), d.r * 0.75, 0, 650);
+const GR = []; // drips that are letting go of a drop: { i: pillar, w: its width, cx, tip, rb, t, T, r: time since the drop left }
+function growDrips(dt, ix) {
+  if (RM) return;
+  if ((dripT -= dt) <= 0 && phase !== 'dead' && GR.length < 4) {
+    dripT = rnd(0.5, 1.3);
+    const i = (Math.random() * 12) | 0, p = 32 + 8 * i, k = caps[i], w = S[p + 1] - S[p];
+    if (k.drips.length && S[p + 1] > ix - 200 && S[p] < ix + 600 && w <= 900 && !GR.some(q => q.i === i)) {
+      const c = k.drips.filter(d => d.g && d.tip > CT + 12);
+      if (c.length) { const d = c[(Math.random() * c.length) | 0]; GR.push({ i, w, cx: d.cx, tip: d.tip, rb: d.rb, t: 0, T: rnd(1.5, 2.6), r: -1 }); }
+    }
+  }
+  for (let n = GR.length - 1; n >= 0; n--) {
+    const q = GR[n], p = 32 + 8 * q.i; q.t += dt;
+    if (Math.abs(S[p + 1] - S[p] - q.w) > 1.5 || S[p + 1] < ix - 300) { GR.splice(n, 1); continue; }
+    if (q.r < 0 && q.t >= q.T) { q.r = 0; const e = growE(q); spawn(D_DROP, S[p] + q.cx, S[p + 2] - (q.tip + e), 0, -12, rnd(1, 1.4), growR(q), 0, 700); }
+    if (q.r >= 0 && (q.r += dt) > 0.32) GR.splice(n, 1);
+  }
+}
+const growU = q => clamp(q.t / q.T, 0, 1), growE = q => 1 + 11 * growU(q) ** 2.2, growR = q => Math.min(q.rb * 0.85, 2.2 + 3.4 * growU(q));
+function drawGrow(q, x0, top) { // the bulb sinks, a neck forms and a round drop hangs from it
+  const u = growU(q), k = q.r >= 0 ? Math.max(0, 1 - q.r / 0.3) : 1, e = q.r >= 0 ? 7 * k : growE(q), r = (q.r >= 0 ? 2.4 : growR(q)) * (q.r >= 0 ? k : 1);
+  g.save(); g.translate(x0 + q.cx, -top); g.fillStyle = '#c8112f';
+  g.beginPath(); limb(g, 0, q.tip - 3, 2 + 0.6 * (1 - u), 0, q.tip + e, Math.max(0.6, r)); g.fill();
+  if (r > 2) { g.fillStyle = 'rgba(255,196,192,.62)'; g.beginPath(); g.ellipse(-r * 0.35, q.tip + e - r * 0.25, 0.9, 1.6, 0.3, 0, TAU); g.fill(); }
+  g.restore();
 }
 
 // ---------------------------------------------------------------- input
@@ -679,7 +756,7 @@ async function boot() {
   let rz = 0; const resize = () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { const r = cv.parentNode.getBoundingClientRect(); if (r.width !== V.W || r.height !== V.H || Math.min(devicePixelRatio || 1, 2) !== V.dpr) layout(); }); };
   new ResizeObserver(resize).observe(cv.parentNode); window.addEventListener('resize', resize); window.addEventListener('orientationchange', resize);
   document.fonts?.load?.('800 40px Geist'); document.fonts?.load?.('500 16px Geist');
-  hatG = g.createLinearGradient(-10, -14, 10, 0); hatG.addColorStop(0, '#ff3a4a'); hatG.addColorStop(1, '#b90f2a');
+  hatG = g.createLinearGradient(-12, 0, 12, -14); hatG.addColorStop(0, '#d8162f'); hatG.addColorStop(1, '#8a0420');
   requestAnimationFrame(frame);
 }
 boot();

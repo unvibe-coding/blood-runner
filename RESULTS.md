@@ -18,7 +18,7 @@ I re-ran the frozen checks on every result and read every command in the logs: n
 ## Surprises
 
 1. **The error messages taught the language, in seconds.** Without any documents the agents wrote Rust-like code for about 3.5 minutes. From the first failed build to the first good one then took 13, 18 and 11 seconds, because each message says what Blood wants instead: `` Blood has no `as` cast operator; use `.to_i64()` instead `` (for `let i = x as i64`) and `` `let mut` was removed; write `let` instead (locals are mutable until borrowed) `` (for `let mut r: f64 = 1.0`). Those two came up in all three runs.
-2. **All six agents wrote their first program almost blind, and it was right.** No run needed a second round of testing. The instructions prevented the compile errors, not wrong game rules, because there were none.
+2. **All six programs were right the first time they compiled.** No run needed a second round of testing. The instructions prevented the compile errors, not wrong game rules, because there were none.
 3. **Knowing the language is not knowing its library.** Five of six wrote their own square root by hand, although Blood has `.sqrt()`, and two of those five had the instructions. The one stumble with instructions: `let cause = 0.0`, later set to `2.0`, failed with `` type_mismatch: found `?4`; this expression's type is still open ``. Blood wants `let cause: f64 = 0.0`.
 
 ## The same rules in other languages
