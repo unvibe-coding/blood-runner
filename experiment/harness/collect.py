@@ -56,7 +56,7 @@ res = {"name": name, "setup": setup, "result": out.strip().splitlines()[-1], "bu
        "tokens": tok, "models": sorted({m for _, m in seen.values() if m}), "tool_calls": len(calls), "code_lines": len(code),
        "wasm_bytes": os.path.getsize(folder + "/drip.wasm") if os.path.exists(folder + "/drip.wasm") else None, "suspicious": suspicious}
 dest = f"{exp}/runs/{name}"
-shutil.copytree(folder, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns("store", "target", "__pycache__", "SPEC.md", "test.mjs"))
+shutil.copytree(folder, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns("store", "target", "drip-native", "__pycache__", "SPEC.md", "test.mjs"))
 def clean(t): return t.replace(home, ".").replace(os.path.expanduser("~"), "~")
 open(dest + "/commands.txt", "w").write("".join(f"{t}  {clean(i.get('command') or i.get('file_path') or json.dumps(i))}\n" for t, i in calls))  # every tool call, for readers
 open(dest + "/final-test.txt", "w").write(out); json.dump(res, open(dest + "/result.json", "w"), indent=1); print(json.dumps(res, indent=1))

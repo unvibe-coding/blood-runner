@@ -1,0 +1,24 @@
+{
+ "name": "c-1",
+ "setup": "native",
+ "result": "48 of 48 checks passed",
+ "builds": 1,
+ "failed_builds": 0,
+ "test_runs": 1,
+ "guide_calls": [],
+ "minutes_to_pass": 3.8,
+ "minutes_last_action": 3.8,
+ "tokens": {
+  "input_tokens": 12,
+  "output_tokens": 31616,
+  "cache_creation_input_tokens": 92766,
+  "cache_read_input_tokens": 366589
+ },
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "tool_calls": 6,
+ "code_lines": 200,
+ "wasm_bytes": null,
+ "suspicious": []
+}

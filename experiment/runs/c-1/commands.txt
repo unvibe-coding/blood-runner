@@ -1,0 +1,6 @@
+Read  ./SPEC.md
+Bash  cd . && ls -la && cat drip.c build.sh test.sh
+Bash  cd . && cat bridge.c test-native.mjs && sed -n 1,200p test.mjs
+Bash  cd . && sed -n 200,400p test.mjs
+Write  ./drip.c
+Bash  cd . && ./build.sh && ./test.sh
