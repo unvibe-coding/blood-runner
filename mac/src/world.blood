@@ -9,6 +9,10 @@ const TAP_GO_ON: str = "press space to go on"
 const RESTART_DELAY: f64 = 0.35 // the end screen comes this long after the end; a press before it does nothing
 const END_FADE: f64 = 0.28
 const LIFT_KEEP: f64 = 0.7788007830714049 // exp(-STEP / 0.03): the ledge lift is gone after about 90 ms
+const BH: [f64; 4] = [26.0, 20.0, 22.0, 38.0] // the bugs' touch boxes' heights (the rules'): beetle, mosquito, flea, tick
+const KIND_SHOWN: f64 = 2.5 // seconds a kind hint stays up
+const WHINE_GAP: f64 = 1.2 // the whine and the hop wait this long before they play again
+const HOP_GAP: f64 = 0.25
 
 @derive(Copy, Eq) pub enum Phase { Wait, Run, Pause, Dead }
 
@@ -60,6 +64,14 @@ pub struct Game {
     last_score: i64
     streak: u64
     streak_at: f64
+    // the bugs and the pace
+    told: Vec<bool> // per kind: its hint was shown since the app began
+    seen: Vec<f64> // per pillar slot: the pillar (its x0) whose bug was last in view
+    fc: Vec<f64> // per slot: the flea's clock the frame before
+    kh_at: f64 // when the kind hint went up (-1: none)
+    lvl: i64 // the level of "faster!" shown this run
+    w_at: f64 // the mosquito whine and the flea hop: not before this time
+    h_at: f64
     // the hints
     h2_shown: bool
     h2_at: f64
@@ -80,7 +92,7 @@ pub fn Game.new(root: Id, v: View, keep: bool, seed: u64, shared: bool) -> Game 
     let sc = Scene.new(root, v)
     sc.add_pillars(v)
     if shared { sc.add_surfaces(v) }
-    sc.sp.plus = .Some(plus_sprite(fonts, sc.cs, minf(v.dpr * v.scale0, 4.0) * 1.15))
+    for n in 1..5 { sc.sp.plus.push(plus_sprite(fonts, sc.cs, minf(v.dpr * v.scale0, 4.0) * 1.15, 5 * n)) } // "+5", "+10", "+15", "+20"
     let hud = Hud.new(fonts, sc.cs, root, v)
     let caps = Caps.new(sc.cs)
     caps.build_pieces(sc.cs, minf(v.dpr * v.scale0, 4.0))
@@ -92,6 +104,7 @@ pub fn Game.new(root: Id, v: View, keep: bool, seed: u64, shared: bool) -> Game 
         dead_at: 0.0, end_at: -1.0, end_score: 0, end_new: false, end_prev: 0,
         shake: 0.0, kind: false, yo: 0.0, yo_p: 0.0, mlim: 99.0, under: std.f64.NAN, vis: Vec.filled(12, false), vx0: Vec.filled(12, 0.0), vx1: Vec.filled(12, 0.0), vtop: Vec.filled(12, 0.0), last_under: 0.0, hint_y: 0.0,
         last_run_x: 0.0, last_score: -1, streak: 0, streak_at: 0.0,
+        told: [true, false, false, false], seen: Vec.filled(12, 1000000000.0), fc: Vec.filled(12, 0.0), kh_at: -1.0, lvl: 0, w_at: -1.0, h_at: -1.0,
         h2_shown: false, h2_at: 0.0, h2_learned: false, hint_on: true, hold_on: false,
         heard: [], muted: false, rm: false, need_render: true, quit: false, mute_hit: false, prof: Vec.filled(16, 0.0),
     }
@@ -161,6 +174,10 @@ pub fn Game.start(mut g: Game, seed: u64, wait: bool) needs { Mac } {
     g.v.cam_y = 0.0
     g.v.vw = 360.0
     g.streak = 0
+    g.kh_at = -1.0
+    g.lvl = 0
+    for i in 0..12 { g.seen[i] = 1000000000.0 }
+    g.hud.cancel_fast()
     g.phase = if wait { Phase.Wait } else { Phase.Run }
     g.acc = 0.0
     g.pend = false
@@ -175,6 +192,7 @@ pub fn Game.start(mut g: Game, seed: u64, wait: bool) needs { Mac } {
 }
 
 pub fn Game.die(mut g: Game) needs { Mac } {
+    g.hud.cancel_fast()
     g.phase = .Dead
     g.dead_at = g.clock
     g.hud.set_mode(false, true)
@@ -217,6 +235,11 @@ pub fn Game.die(mut g: Game) needs { Mac } {
 }
 
 // ---- what happened in the last step
+
+// The "+5" .. "+20" that rises: k 0..3 is the number (a collected item is +5, a popped bug +5 for each kind up to the tick's +20).
+pub fn Game.plus_text(mut g: Game, x: f64, y: f64, k: u64) needs { Mac } {
+    g.fx.spawn(D_TEXT, x, y, 0.0, if g.rm { 0.0 } else { 42.0 }, 0.55, 1.0, k.to_u8(), 0.0, 0, 0.0)
+}
 
 pub fn Game.on_events(mut g: Game, ev: u64) needs { Mac } {
     let x = g.s[2]
@@ -277,8 +300,7 @@ pub fn Game.on_events(mut g: Game, ev: u64) needs { Mac } {
             g.heard.push(.Collect(g.streak))
             g.fx.spawn(D_RING, ix, iy, 0.0, 0.0, 0.42, 26.0, 4, 900.0, 0, 0.0)
             g.fx.spawn(D_FLASH, ix, iy, 0.0, 0.0, 0.26, 22.0, 0, 900.0, 0, 0.0)
-            // rises from the item, clear of his face
-            g.fx.spawn(D_TEXT, ix, maxf(iy + 14.0, g.s[3] + 66.0), 0.0, if g.rm { 0.0 } else { 42.0 }, 0.55, 1.0, 0, 0.0, 0, 0.0)
+            g.plus_text(ix, maxf(iy + 14.0, g.s[3] + 66.0), 0) // rises from the item, clear of his face
             for _i in 0..g.fx.few(4) {
                 let a = g.fx.rnd(0.0, 1.0) * TAU
                 let life = g.fx.rnd(0.3, 0.44)
@@ -295,31 +317,46 @@ pub fn Game.on_events(mut g: Game, ev: u64) needs { Mac } {
             let bx = g.s[p + 4]
             let top = g.s[p + 2]
             let dir = g.s[p + 5]
+            let k = std.num.min(g.s[272 + i].to_u64(), 3) // the kind stays on a popped bug, and so do its height and its clock
+            let by = top + g.s[284 + i]
+            let cy = by + BH[k] * 0.35 // the effects start in the middle of the bug, wherever it was
+            let big: f64 = if k == 3 { 3.0 } else { 1.0 } // the tick bursts bigger
             g.fx.tc = 0 // the bounce cuts the ribbon, so it cannot fold into a V
             g.fx.t_len = minf(g.fx.t_len, 24.0)
             g.mas.happy = 0.45
-            g.heard.push(.Pop)
-            g.shake = maxf(g.shake, if g.rm { 0.0 } else { 1.2 })
+            g.heard.push(.Pop(k))
+            g.shake = maxf(g.shake, if g.rm { 0.0 } else if big > 1.0 { 3.0 } else { 1.2 })
             let slot = g.fx.bug_slot()
             let vx = dir * 40.0 + g.fx.rnd(-30.0, 30.0)
             let vr = dir * g.fx.rnd(2.0, 5.0)
-            g.fx.bugs[slot] = BugFall { on: true, x: bx, y: top, vx: vx, vy: 140.0, rot: 0.0, vr: vr, t: 0.0, dir: dir }
-            g.fx.spawn(D_RING, bx, top + 10.0, 0.0, 0.0, 0.35, 30.0, 3, 900.0, 0, 0.0)
-            for _k in 0..g.fx.few(8) {
+            g.fx.bugs[slot] = BugFall { on: true, x: bx, y: by, vx: vx, vy: 140.0, rot: 0.0, vr: vr, t: 0.0, dir: dir, k: k, cl: fmod(g.s[296 + i], 1.2) }
+            g.fx.spawn(D_RING, bx, cy + 2.0, 0.0, 0.0, 0.35, 30.0 * big.sqrt(), 3, 900.0, 0, 0.0)
+            if big > 1.0 { g.fx.spawn(D_RING, bx, cy + 2.0, 0.0, 0.0, 0.25, 22.0, 4, 900.0, 0, 0.0) }
+            for _k in 0..g.fx.few((8.0 * big).to_u64()) {
                 let a = g.fx.rnd(0.2, PI - 0.2)
                 let sp = g.fx.rnd(90.0, 300.0)
                 let life = g.fx.rnd(0.55, 0.9)
                 let size = g.fx.rnd(1.4, 2.8)
                 let vr2 = g.fx.rnd(-12.0, 12.0)
-                g.fx.spawn(D_BIT, bx, top + 8.0, a.cos() * sp, a.sin() * sp, life, size, 2, 1100.0, 1, vr2)
+                g.fx.spawn(D_BIT, bx, cy, a.cos() * sp, a.sin() * sp, life, size, 2, 1100.0, 1, vr2)
             }
-            for _k in 0..g.fx.few(7) {
+            for _k in 0..g.fx.few((7.0 * big).to_u64()) {
                 let a = g.fx.rnd(0.2, PI - 0.2)
-                let sp = g.fx.rnd(90.0, 280.0)
-                let life = g.fx.rnd(0.5, 0.8)
-                let size = g.fx.rnd(1.8, 3.6)
-                g.fx.spawn(D_DROP, bx, top + 8.0, a.cos() * sp, a.sin() * sp, life, size, 0, 1100.0, 1, 0.0)
+                let sp = g.fx.rnd(90.0, 280.0 + 60.0 * big)
+                let life = g.fx.rnd(0.5, 0.8 + 0.1 * big)
+                let size = g.fx.rnd(1.8, 3.6 + big * 0.3)
+                g.fx.spawn(D_DROP, bx, cy, a.cos() * sp, a.sin() * sp, life, size, 0, 1100.0, 1, 0.0)
             }
+            if big > 1.0 {
+                for _k in 0..g.fx.few(4) {
+                    let sx = bx + g.fx.rnd(-30.0, 30.0)
+                    let life = g.fx.rnd(0.7, 1.1)
+                    let size = g.fx.rnd(2.0, 3.4)
+                    g.fx.spawn(D_STAIN, sx, top, 0.0, 0.0, life, size, 0, 900.0, 0, 0.0)
+                }
+            }
+            g.plus_text(bx, maxf(by + BH[k] + 14.0, g.s[3] + 66.0), k)
+            g.hud.pulse_score(g.clock)
         }
     }
     if (ev & 16) != 0 { g.die() }
@@ -346,7 +383,7 @@ pub fn Game.run_steps(mut g: Game, dt: f64) needs { Mac } {
         }
         let ev = g.s[10].to_u64()
         // after the first jump: the second hint
-        if g.phase == .Run && (ev & 1) != 0 && !g.h2_shown && !g.h2_learned && g.best < 150 {
+        if g.phase == .Run && (ev & 1) != 0 && !g.h2_shown && !g.h2_learned && g.best < 150 && g.kh_at < 0.0 {
             g.h2_shown = true
             g.h2_at = g.clock
             g.set_hint(HOLD)
@@ -356,6 +393,55 @@ pub fn Game.run_steps(mut g: Game, dt: f64) needs { Mac } {
         g.acc -= STEP
     }
     if g.phase == .Dead { g.acc = 0.0 }
+}
+
+// the page's hints for the kinds: shown once for each kind, the first time one is in view
+priv fn kind_hint(k: u64) -> str {
+    if k == 1 { "mosquito: stay low" } else if k == 2 { "flea: jump high" } else { "tick: land on it" }
+}
+
+// Bugs coming into view: the kind hint (once per kind), the mosquito's whine, the flea's hop.
+pub fn Game.watch(mut g: Game, ix: f64) needs { Mac } {
+    let vl = ix - g.v.px / g.v.scale - 30.0
+    let vr = ix + (g.v.w - g.v.px) / g.v.scale + 20.0
+    let now = g.clock
+    for i in 0..12 {
+        let p: u64 = 32 + 8 * i
+        let k = std.num.min(g.s[272 + i].to_u64(), 3)
+        let cl = fmod(g.s[296 + i], 1.2)
+        if g.s[p + 3] != 1.0 || g.s[p + 4] > vr || g.s[p + 4] < vl { continue }
+        if g.seen[i] != g.s[p] {
+            g.seen[i] = g.s[p]
+            g.fc[i] = cl
+            if k == 1 && now > g.w_at {
+                g.w_at = now + WHINE_GAP
+                g.heard.push(.Whine)
+            }
+        }
+        if k == 2 && g.fc[i] < 0.4 && cl >= 0.4 && now > g.h_at {
+            g.h_at = now + HOP_GAP
+            g.heard.push(.Hop)
+        }
+        g.fc[i] = cl
+        if !g.told[k] && !g.hold_on && g.kh_at < 0.0 {
+            g.told[k] = true
+            g.kh_at = now
+            g.set_hint(kind_hint(k))
+        }
+    }
+    if g.kh_at >= 0.0 && now > g.kh_at + KIND_SHOWN {
+        g.kh_at = -1.0
+        g.set_hint("")
+    }
+}
+
+// Every 40 above the start speed: "faster!" and a whoosh.
+pub fn Game.pace(mut g: Game) needs { Mac } {
+    let l = ((g.s[6] - 180.0) / 40.0).floor().to_i64()
+    if l <= g.lvl || g.s[1] != 1.0 { return }
+    g.lvl = l
+    g.heard.push(.Fast)
+    g.hud.flash_fast(g.clock, g.rm)
 }
 
 // the pillar caps that are missing: at most one per frame
@@ -443,6 +529,12 @@ pub fn Game.frame(mut g: Game, dt: f64) needs { Mac } {
             g.set_hint("")
         }
     }
+    if g.phase == .Run {
+        g.watch(ix)
+        g.pace()
+    } else if g.kh_at >= 0.0 {
+        g.kh_at = -1.0
+    }
     let blink = g.fx.rnd(0.0, 1.0)
     g.mas.update(g.s, dt, g.anim, blink)
     g.fx.update(g.s, dt, ix, iy)
@@ -484,6 +576,7 @@ pub fn Game.render(mut g: Game, alpha: f64, dt: f64) needs { Mac } {
     Mac.tx_no_actions(Mac.k_transaction(), true)
     at(g.sc.stage, shx, shy, g.v.w, g.v.h, g.v.h)
     g.sc.place(g.v, pose.ix, g.anim, !g.rm)
+    g.sc.speed_lines(g.v, pose.ix, g.s[6], !g.rm)
     t0 = g.lap(3, t0)
     g.draw_world(pose, alpha, dt)
     t0 = Mac.now()
@@ -542,7 +635,7 @@ pub fn Game.pause(mut g: Game) needs { Mac } {
 
 // ---- sound: the game only notes what should be heard; the window's loop plays it after the frame
 
-@derive(Copy) pub enum Sfx { Jump, Land { s: f64 }, Collect { n: u64 }, Pop, Burst }
+@derive(Copy) pub enum Sfx { Jump, Land { s: f64 }, Collect { n: u64 }, Pop { k: u64 }, Burst, Whine, Hop, Fast }
 
 pub fn Game.play(mut g: Game, mut snd: sound.Sounds) needs { bloodrunner.sound.Audio } {
     snd.set_muted(g.muted)
@@ -552,8 +645,11 @@ pub fn Game.play(mut g: Game, mut snd: sound.Sounds) needs { bloodrunner.sound.A
             .Jump => snd.jump()
             .Land(s) => snd.land(s)
             .Collect(n) => snd.collect(n)
-            .Pop => snd.pop()
+            .Pop(k) => snd.pop(k)
             .Burst => snd.burst()
+            .Whine => snd.whine()
+            .Hop => snd.hop()
+            .Fast => snd.fast()
         }
     }
     g.heard.clear()

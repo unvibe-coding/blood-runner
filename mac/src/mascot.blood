@@ -35,7 +35,7 @@ pub fn Mas.reset(mut m: Mas) {
 }
 
 // the gradients the mascot is painted with
-pub struct Paints { mg: Id, rim: Id, light: Id, side: Id, hat: Id }
+pub struct Paints { mg: Id, rim: Id, light: Id, side: Id, hat: Id, belly: Id, tick: Id }
 
 pub fn paints(cs: Id) -> Paints needs { Mac } {
     Paints {
@@ -44,6 +44,8 @@ pub fn paints(cs: Id) -> Paints needs { Mac } {
         light: gradient(cs, [stop(0.0, 255.0, 70.0, 80.0, 0.5), stop(1.0, 255.0, 70.0, 80.0, 0.0)]),
         side: gradient(cs, [stop(0.0, 255.0, 200.0, 176.0, 0.0), stop(0.55, 255.0, 200.0, 176.0, 0.26), stop(1.0, 255.0, 200.0, 176.0, 0.0)]),
         hat: gradient(cs, [stop(0.0, 216.0, 22.0, 47.0, 1.0), stop(1.0, 138.0, 4.0, 32.0, 1.0)]),
+        belly: gradient(cs, [stop(0.0, 255.0, 138.0, 120.0, 1.0), stop(0.4, 243.0, 25.0, 59.0, 1.0), stop(1.0, 143.0, 4.0, 32.0, 1.0)]), // the mosquito's blood
+        tick: gradient(cs, [stop(0.0, 209.0, 26.0, 54.0, 1.0), stop(0.5, 138.0, 12.0, 36.0, 1.0), stop(1.0, 46.0, 5.0, 16.0, 1.0)]), // the tick's sac
     }
 }
 
@@ -355,12 +357,17 @@ pub fn draw_mascot(c: Id, m: Mas, p: Paints, s: [f64], ix: f64, iy: f64, mlim: f
     Mac.restore(c)
 }
 
-// A bug standing on `top` at bx. t: time for the walk; sx, sy: squash; rot: tumble; ph: phase.
-pub fn draw_bug(c: Id, bx: f64, top: f64, dir: f64, t: f64, sx: f64, sy: f64, rot: f64, ph: f64) needs { Mac } {
-    Mac.save(c)
-    Mac.translate(c, bx, 0.0 - top + 1.4)
-    if rot != 0.0 { Mac.rotate(c, rot) }
-    Mac.scale(c, 0.38 * (if dir > 0.0 { -1.0 } else { 1.0 }) * sx, 0.38 * sy)
+// ---- the four bugs, in design units (0.38 of a world unit): feet at 0, facing left
+
+priv fn eye(c: Id, cx: f64, cy: f64, r: f64) needs { Mac } {
+    fill_color(c, hex(0xffe9d6))
+    fill_circle(c, cx, cy, r)
+    fill_color(c, hex(0x0b0206))
+    fill_circle(c, cx - r * 0.27, cy + r * 0.1, r * 0.46)
+}
+
+// beetle: a dome with a wing line and a gloss, legs that walk
+priv fn bug_beetle(c: Id, t: f64, ph: f64) needs { Mac } {
     let w = t * 9.0 + ph
     let bob = (w.sin()).abs() * 2.4
     Mac.translate(c, 0.0, 0.0 - bob)
@@ -406,10 +413,200 @@ pub fn draw_bug(c: Id, bx: f64, top: f64, dir: f64, t: f64, sx: f64, sy: f64, ro
     Mac.begin_path(c)
     svg_arc(c, 22.0, -66.0, 52.0, false, true, 54.0, -26.0)
     Mac.stroke_path(c)
-    fill_color(c, hex(0xffe9d6))
-    fill_circle(c, -34.0, -34.0, 11.0)
+    eye(c, -34.0, -34.0, 11.0)
+}
+
+// mosquito: long legs hanging, pale wings, thin snout, a belly full of blood
+priv fn bug_mosquito(c: Id, p: Paints, glow: Sprite, t: f64, ph: f64) needs { Mac } {
+    let w = t * 3.0 + ph
+    let s = w.sin()
+    let ink = hex(0x0b0206)
+    stroke_color(c, ink)
+    round_lines(c, 3.4)
+    Mac.begin_path(c)
+    for i in 0..3 {
+        let fi = i.to_f64()
+        let a = -26.0 + fi * 14.0
+        let q = (w + fi * 1.7).sin() * 4.0
+        let o = (fi - 1.0) * 7.0
+        Mac.move_to(c, a, -42.0)
+        Mac.line_to(c, a - 12.0 + o + q * 0.5, -24.0)
+        Mac.line_to(c, a - 4.0 + o + q, -4.0)
+    }
+    Mac.stroke_path(c)
+    Mac.translate(c, 0.0, -6.0)
+    Mac.begin_path(c)
+    Mac.move_to(c, -50.0, -40.0)
+    Mac.quad_to(c, -72.0, -42.0, -92.0, -26.0 + s * 1.5)
+    Mac.stroke_path(c)
+    for i in 0..2 { // the wings, a blur of flapping
+        let fi = i.to_f64()
+        Mac.save(c)
+        Mac.translate(c, -14.0 + fi * 6.0, -56.0)
+        Mac.rotate(c, -1.05 - fi * 0.55 + (t * 60.0 + fi * 2.0).sin() * 0.4)
+        fill_color(c, rgba(255.0, 226.0, 214.0, 0.42))
+        Mac.begin_path(c)
+        ellipse_path(c, 30.0, 0.0, 32.0, 8.5, 0.0)
+        Mac.fill_path(c)
+        stroke_color(c, rgba(255.0, 210.0, 196.0, 0.65))
+        Mac.set_line_width(c, 1.6)
+        Mac.begin_path(c)
+        ellipse_path(c, 30.0, 0.0, 32.0, 8.5, 0.0)
+        Mac.stroke_path(c)
+        Mac.restore(c)
+    }
     fill_color(c, ink)
-    fill_circle(c, -37.0, -33.0, 5.0)
+    Mac.begin_path(c)
+    ellipse_path(c, -40.0, -42.0, 11.0, 10.0, 0.0)
+    ellipse_path(c, -16.0, -46.0, 19.0, 14.0, 0.0)
+    ellipse_path(c, 6.0, -42.0, 16.0, 11.0, 0.0)
+    ellipse_path(c, 30.0, -38.0, 25.0, 21.0, 0.0)
+    Mac.fill_path(c)
+    Mac.set_alpha(c, 0.5 + 0.15 * s)
+    draw_img(c, glow.img, -25.0, -86.0, 100.0, 100.0)
+    Mac.set_alpha(c, 1.0)
+    Mac.save(c)
+    Mac.begin_path(c)
+    ellipse_path(c, 30.0, -37.0, 19.5, 16.5, 0.0)
+    Mac.clip(c)
+    radial(c, p.belly, 20.0, -45.0, 2.0, 30.0, -37.0, 22.0, true)
+    Mac.restore(c)
+    stroke_color(c, rgba(255.0, 226.0, 208.0, 0.85))
+    Mac.set_line_width(c, 3.4)
+    Mac.begin_path(c)
+    Mac.arc(c, 30.0, -37.0, 13.5, 3.6, 4.6, 0)
+    Mac.stroke_path(c)
+    eye(c, -43.0, -44.0, 7.5)
+}
+
+// flea: tall, narrow, big folded hind legs; squashes before the hop, stretches in the air. `cl`: its clock, 0..1.2 (it sits for 0.4 s, hops for 0.8)
+priv fn bug_flea(c: Id, cl: f64) needs { Mac } {
+    let w = (cl - 0.4) / 0.8
+    let q = if cl < 0.4 { clampf((cl - 0.27) / 0.13, 0.0, 1.0) } else { 0.0 }
+    let a = if cl < 0.4 { 0.0 } else { absf(1.0 - 2.0 * w) }
+    Mac.scale(c, 1.0 + 0.3 * q - 0.16 * a, 1.0 - 0.3 * q + 0.2 * a)
+    let kx = 46.0 + 4.0 * a - 8.0 * q // the hind leg: thigh, shin, foot
+    let ky = -42.0 + 26.0 * a + 6.0 * q
+    let fx = 52.0 + 8.0 * a - 10.0 * q
+    let fy = -5.0 - 12.0 * a
+    let ink = hex(0x0b0206)
+    fill_color(c, ink)
+    Mac.begin_path(c)
+    limb_path(c, 9.0, -20.0, 13.0, kx, ky, 6.5)
+    limb_path(c, kx, ky, 5.5, fx, fy, 4.2)
+    limb_path(c, fx, fy, 4.2, fx - 17.0, fy + 1.5, 3.4)
+    Mac.fill_path(c)
+    stroke_color(c, ink)
+    round_lines(c, 4.0)
+    Mac.begin_path(c)
+    Mac.move_to(c, -12.0, -14.0)
+    Mac.line_to(c, -24.0, -6.0 - 10.0 * a)
+    Mac.line_to(c, -32.0, -2.0 - 12.0 * a)
+    Mac.move_to(c, -2.0, -10.0)
+    Mac.line_to(c, -8.0, -3.0 - 8.0 * a)
+    Mac.move_to(c, -18.0, -64.0)
+    Mac.quad_to(c, -26.0, -76.0, -38.0, -74.0)
+    Mac.move_to(c, -10.0, -66.0)
+    Mac.quad_to(c, -12.0, -80.0, -24.0, -84.0)
+    Mac.stroke_path(c)
+    fill_color(c, ink) // the body and head, and four spikes
+    Mac.begin_path(c)
+    Mac.move_to(c, -24.0, -50.0)
+    Mac.line_to(c, -46.0, -45.0)
+    Mac.line_to(c, -26.0, -41.0)
+    Mac.close_path(c)
+    Mac.move_to(c, 15.0, -56.0)
+    Mac.line_to(c, 26.0, -60.0)
+    Mac.line_to(c, 19.0, -48.0)
+    Mac.close_path(c)
+    Mac.move_to(c, 20.0, -42.0)
+    Mac.line_to(c, 31.0, -43.0)
+    Mac.line_to(c, 22.0, -31.0)
+    Mac.close_path(c)
+    Mac.move_to(c, 19.0, -28.0)
+    Mac.line_to(c, 30.0, -24.0)
+    Mac.line_to(c, 18.0, -17.0)
+    Mac.close_path(c)
+    ellipse_path(c, 0.0, -34.0, 19.0, 30.0, 0.0)
+    ellipse_path(c, -13.0, -58.0, 12.0, 11.0, 0.0)
+    Mac.fill_path(c)
+    stroke_color(c, hex(0x5a1226))
+    Mac.begin_path(c)
+    Mac.move_to(c, 15.0, -48.0)
+    Mac.quad_to(c, 22.0, -30.0, 8.0, -8.0)
+    Mac.stroke_path(c)
+    stroke_color(c, rgba(255.0, 106.0, 85.0, 0.75))
+    Mac.begin_path(c)
+    Mac.move_to(c, 4.0, -62.0)
+    Mac.quad_to(c, 14.0, -58.0, 16.0, -50.0)
+    Mac.stroke_path(c)
+    eye(c, -15.0, -59.0, 8.5)
+}
+
+// tick: a big shiny dark red sac, a tiny head, short legs; the belly wobbles
+priv fn bug_tick(c: Id, p: Paints, t: f64, ph: f64) needs { Mac } {
+    let w = (t * 5.0 + ph).sin() * 0.045
+    let ink = hex(0x0b0206)
+    stroke_color(c, ink)
+    round_lines(c, 11.0)
+    Mac.begin_path(c)
+    for i in 0..4 {
+        let fi = i.to_f64()
+        let a = -46.0 + fi * 30.0
+        let q = (t * 7.0 + fi * 1.9 + ph).sin() * 3.0
+        let o = if i < 2 { -10.0 } else { 10.0 }
+        Mac.move_to(c, a, -16.0)
+        Mac.line_to(c, a + o * 0.6, -9.0)
+        Mac.line_to(c, a + o + q, -2.0)
+    }
+    Mac.stroke_path(c)
+    Mac.set_line_width(c, 4.0)
+    Mac.begin_path(c)
+    Mac.move_to(c, -78.0, -18.0)
+    Mac.line_to(c, -90.0, -11.0)
+    Mac.stroke_path(c)
+    fill_color(c, ink)
+    fill_ellipse(c, -70.0, -22.0, 13.0, 11.0, 0.0)
+    Mac.translate(c, 8.0, -8.0)
+    Mac.scale(c, 1.0 + w, 1.0 - w)
+    Mac.translate(c, -8.0, 8.0)
+    Mac.save(c)
+    Mac.begin_path(c)
+    ellipse_path(c, 8.0, -54.0, 80.0, 46.0, 0.0)
+    Mac.clip(c)
+    radial(c, p.tick, -30.0, -76.0, 6.0, 8.0, -54.0, 86.0, true)
+    Mac.restore(c)
+    Mac.set_line_width(c, 4.0)
+    stroke_color(c, hex(0x12030a))
+    Mac.begin_path(c)
+    ellipse_path(c, 8.0, -54.0, 80.0, 46.0, 0.0)
+    Mac.stroke_path(c)
+    stroke_color(c, rgba(255.0, 170.0, 150.0, 0.8))
+    Mac.set_line_width(c, 6.0)
+    Mac.begin_path(c)
+    ellipse_arc(c, 8.0, -54.0, 66.0, 37.0, 3.7, 4.55)
+    Mac.stroke_path(c)
+    fill_color(c, rgba(255.0, 226.0, 214.0, 0.9))
+    fill_ellipse(c, -40.0, -80.0, 7.0, 4.0, -0.6)
+    eye(c, -73.0, -24.0, 6.0)
+}
+
+// A bug of kind k (0 beetle, 1 mosquito, 2 flea, 3 tick) with its feet at height y, at bx. t: time for the walk; sx, sy: squash; rot: tumble;
+// ph: phase; cl: the clock (the flea's hop). glow: the mosquito's light.
+pub fn draw_bug(c: Id, p: Paints, glow: Sprite, k: u64, bx: f64, y: f64, dir: f64, t: f64, sx: f64, sy: f64, rot: f64, ph: f64, cl: f64) needs { Mac } {
+    Mac.save(c)
+    Mac.translate(c, bx, 0.0 - y + 1.4)
+    if rot != 0.0 { Mac.rotate(c, rot) }
+    Mac.scale(c, 0.38 * (if dir > 0.0 { -1.0 } else { 1.0 }) * sx, 0.38 * sy)
+    if k == 1 {
+        bug_mosquito(c, p, glow, t, ph)
+    } else if k == 2 {
+        bug_flea(c, cl)
+    } else if k == 3 {
+        bug_tick(c, p, t, ph)
+    } else {
+        bug_beetle(c, t, ph)
+    }
     Mac.restore(c)
 }
 

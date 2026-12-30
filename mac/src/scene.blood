@@ -30,7 +30,7 @@ pub fn View.new(w: f64, h: f64, dpr: f64) -> View {
 
 @derive(Copy) pub struct Tile { img: Id, d: f64, top: f64, f: f64, pw: f64, ph: f64 }
 
-pub struct Sprites { drop: Sprite, token: Sprite, glow: Sprite, shadow: Sprite, flash: Sprite, plus: Option<Sprite>, halo: Sprite, disc: Sprite }
+pub struct Sprites { drop: Sprite, token: Sprite, glow: Sprite, shadow: Sprite, flash: Sprite, plus: Vec<Sprite>, halo: Sprite, disc: Sprite, dash: Sprite }
 
 pub struct Grads { body: Id, bleed: Id, edge: Id, gap: Id }
 
@@ -48,6 +48,8 @@ pub struct Scene {
     disc: Id
     tiles: Vec<Id> // two layers for each of the six tiles
     tile: Vec<Tile>
+    lines: Vec<Id> // the speed lines, between the far world and the pillars
+    ln: Vec<f64> // for each: height, speed, place (the page's LN)
     sp: Sprites
     gr: Grads
     paints: Paints
@@ -213,6 +215,14 @@ pub fn Scene.new(root: Id, v: View) -> Scene needs { Mac } {
     Mac.restore(dp.ctx)
     let disc = dp.finish()
     // sprites of the near world
+    let dp2 = pen(cs, 8.0, 2.0, 0.0, 0.0, v.dpr)
+    stroke_color(dp2.ctx, hex(0xffd9c9))
+    round_lines(dp2.ctx, 1.2)
+    Mac.begin_path(dp2.ctx)
+    Mac.move_to(dp2.ctx, 1.0, 1.0)
+    Mac.line_to(dp2.ctx, 7.0, 1.0)
+    Mac.stroke_path(dp2.ctx)
+    let dash = dp2.finish()
     let drop = drop_sprite(cs, pd)
     let token = token_sprite(cs, pd)
     let gg = gradient(cs, [stop(0.0, 255.0, 104.0, 96.0, 0.62), stop(0.45, 255.0, 64.0, 76.0, 0.27), stop(1.0, 255.0, 64.0, 76.0, 0.0)])
@@ -223,7 +233,7 @@ pub fn Scene.new(root: Id, v: View) -> Scene needs { Mac } {
         glow: soft_sprite(cs, d * 0.6, 150.0, 150.0, gg),
         shadow: soft_sprite(cs, d, 60.0, 16.0, sg2),
         flash: soft_sprite(cs, d * 0.6, 80.0, 80.0, fg2),
-        plus: .None, halo: halo, disc: disc,
+        plus: [], halo: halo, disc: disc, dash: dash,
     }
     let grads = Grads {
         body: gradient(cs, [stop(0.0, 58.0, 7.0, 22.0, 1.0), stop(0.5, 23.0, 3.0, 9.0, 1.0), stop(1.0, 12.0, 2.0, 6.0, 1.0)]),
@@ -250,6 +260,22 @@ pub fn Scene.new(root: Id, v: View) -> Scene needs { Mac } {
             tiles.push(l)
         }
     }
+    // the speed lines: 14 thin dashes of one image (`sprites.dash`), moved and faded each frame (the pillars are above them, as on the page)
+    let ln: Vec<f64> = []
+    let lr = Rng { s: 7 }
+    let lines: Vec<Id> = []
+    for _i in 0..14 {
+        ln.push(lr.next())
+        ln.push(0.8 + lr.next() * 0.9)
+        ln.push(lr.next())
+        let l = new_layer()
+        Mac.l_contents(l, .Some(sprites.dash.img))
+        Mac.l_cscale(l, v.dpr)
+        Mac.l_center(l, rect(0.4, 0.0, 0.2, 1.0))
+        Mac.l_hidden(l, true)
+        Mac.l_add(stage, l)
+        lines.push(l)
+    }
     let fgl = new_layer()
     at(fgl, 0.0, 0.0, v.w, v.h, v.h)
     Mac.l_add(stage, fgl)
@@ -258,7 +284,7 @@ pub fn Scene.new(root: Id, v: View) -> Scene needs { Mac } {
     Mac.set_quality(fgc, 2)
     Scene {
         cs: cs, root: root, stage: stage, fg: fgl, fgc: fgc, sky: skyl, halo: haloL, disc: discL,
-        tiles: tiles, tile: tile, sp: sprites, gr: grads, paints: paints(cs),
+        tiles: tiles, tile: tile, lines: lines, ln: ln, sp: sprites, gr: grads, paints: paints(cs),
         ring: [], turn: 0, body_l: [], cap_l: [], gap_l: [], cap_ver: [], glow_l: new_layer(), shadow_l: new_layer(),
     }
 }
@@ -277,10 +303,10 @@ pub fn Scene.add_pillars(mut sc: Scene, v: View) needs { Mac } {
     Mac.clip_rect(c, rect(0.0, 12.0, 12.0, 34.0))
     linear(c, sc.gr.bleed, 0.0, 0.0, 0.0, 34.0)
     Mac.restore(c)
-    for e in 0..2 { // a faint light on both edges
+    for e in 0..2 { // a faint light on both edges, down to the bottom
         let x = e.to_f64() * 9.8
         Mac.save(c)
-        Mac.clip_rect(c, rect(x, 11.0, 2.2, 290.0))
+        Mac.clip_rect(c, rect(x, 11.0, 2.2, TALL - 11.0))
         linear(c, sc.gr.edge, 0.0, 11.0, 0.0, 300.0)
         Mac.restore(c)
     }
@@ -427,11 +453,11 @@ priv fn token_sprite(cs: Id, d: f64) -> Sprite needs { Mac } {
     p.finish()
 }
 
-// the "+5" that rises from a collected item
-pub fn plus_sprite(fonts: Fonts, cs: Id, d: f64) -> Sprite needs { Mac } {
+// the "+5" that rises from a collected item, "+10" .. "+20" from a popped bug
+pub fn plus_sprite(fonts: Fonts, cs: Id, d: f64, n: u64) -> Sprite needs { Mac } {
     let p = pen(cs, 36.0, 22.0, 18.0, 11.0, d)
     let c = p.ctx
-    let l = fonts.line("+5", 13.0, 800.0, 0.0)
+    let l = fonts.line("+$n", 13.0, 800.0, 0.0)
     // 'middle' baseline: the middle of the em box on y = 0.5
     let by = 0.5 + (l.asc - l.desc) / 2.0
     let x = 0.0 - l.w / 2.0
@@ -475,5 +501,28 @@ pub fn Scene.place(sc: Scene, v: View, ix: f64, anim: f64, drift: bool) needs { 
         let x0 = if x0 > 0.0 { x0 - stride } else { x0 }
         at(sc.tiles[2 * i], x0, y, sw, hh, v.h)
         at(sc.tiles[2 * i + 1], x0 + stride, y, sw, hh, v.h)
+    }
+}
+
+// The speed lines (from speed 250 on, not with reduced motion): the page draws 14 dashes that streak past, more of them and longer as it
+// gets faster. `ix`: where the drop is; `speed`: the rules' speed.
+pub fn Scene.speed_lines(sc: Scene, v: View, ix: f64, speed: f64, on: bool) needs { Mac } {
+    let n = sc.lines.len()
+    let a = if on && speed > 250.0 { clampf((speed - 250.0) / 150.0, 0.0, 1.0) } else { 0.0 }
+    let len = 40.0 + 70.0 * a
+    let span = v.w + 2.0 * len
+    for j in 0..n {
+        let l = sc.lines[j]
+        let k = clampf(a * n.to_f64() - j.to_f64(), 0.0, 1.0)
+        if k == 0.0 {
+            Mac.l_hidden(l, true)
+            continue
+        }
+        let m = ix * sc.ln[3 * j + 1] * v.scale + sc.ln[3 * j + 2] * span
+        let x0 = v.w + len - (m - (m / span).floor() * span)
+        let y = v.base_y * (0.3 + 0.62 * sc.ln[3 * j])
+        at(l, x0, y - 1.0, len, 2.0, v.h)
+        Mac.l_opacity(l, (0.17 * k).to_f32())
+        Mac.l_hidden(l, false)
     }
 }

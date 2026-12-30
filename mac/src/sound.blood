@@ -3,7 +3,7 @@ namespace bloodrunner.sound
 // Blood Runner's sound, computed once as samples and played through AVAudioPlayer. No callbacks, no files.
 // Every sound is a port of the page's tone() / noise() (drip.js): same curves, same numbers, same Web Audio maths:
 //  - the frequency and the gain move on exponentialRampToValueAtTime curves; the oscillator's phase is the integral of the frequency;
-//  - a highpass takes its Q in dB (alpha = sin(w) / (2 * 10^(Q/20))), a bandpass its plain Q (alpha = sin(w) / (2 Q));
+//  - a highpass or a lowpass takes its Q in dB (alpha = sin(w) / (2 * 10^(Q/20))), a bandpass its plain Q (alpha = sin(w) / (2 Q));
 //    the filter's frequency moves with the ramp, its coefficients are worked out for every sample;
 //  - the noise buffer is one second of white noise, read from a random start (rounded to a frame, as the browsers do).
 // The page's master gain is 0.3, and a DynamicsCompressor (threshold -9 dB, knee 6, ratio 10) sits behind it. The page's sounds stay below
@@ -18,12 +18,17 @@ const MASTER: f64 = 0.3 * 1.5271826912831865
 const KNEE: f64 = 0.8
 const NOISE_SEED: u32 = 20240611
 
-// the slots: 0 jump, 1..=8 collect 0..7, 9 pop, 10..=12 burst variants, 13..=16 land at strength 0, 1/3, 2/3, 1
-const SLOTS: u64 = 17
+// the slots: 0 jump, 1..=8 collect 0..7, 9 pop, 10..=12 burst variants, 13..=16 land at strength 0, 1/3, 2/3, 1,
+// 17..=19 the tick's pop, 20..=22 the mosquito's whine, 23..=25 the flea's hop (three variants each), 26 "faster!"
+const SLOTS: u64 = 27
 const COLLECT0: u64 = 1
 const POP: u64 = 9
 const BURST0: u64 = 10
 const LAND0: u64 = 13
+const TICK0: u64 = 17
+const WHINE0: u64 = 20
+const HOP0: u64 = 23
+const FAST: u64 = 26
 const BURSTS: u64 = 3
 const LANDS: u64 = 4
 const PENT: [u64; 8] = [0, 2, 4, 7, 9, 12, 14, 16]
@@ -91,9 +96,12 @@ priv fn tone(mut out: Vec<f64>, tri: bool, f0: f64, f1: f64, dur: f64, vol: f64,
     }
 }
 
-// noise(dur, type, f0, f1, q, vol): the noise buffer from `offset` seconds on, through a highpass (q in dB) or a bandpass (plain q)
+// noise(dur, type, f0, f1, q, vol): the noise buffer from `offset` seconds on, through a highpass or lowpass (q in dB) or a bandpass (plain q)
 // whose frequency ramps from f0 to f1, times a gain envelope; added into `out`
-priv fn noise(mut out: Vec<f64>, src: [f64], offset: f64, dur: f64, highpass: bool, f0: f64, f1: f64, q: f64, vol: f64) {
+const BAND: u64 = 0
+const HIGH: u64 = 1
+const LOW: u64 = 2
+priv fn noise(mut out: Vec<f64>, src: [f64], offset: f64, dur: f64, kind: u64, f0: f64, f1: f64, q: f64, vol: f64) {
     let end = std.num.min(frame_at(dur + 0.03), out.len())
     let start = (offset * SR).round().to_u64()
     let x1: f64 = 0.0
@@ -106,10 +114,14 @@ priv fn noise(mut out: Vec<f64>, src: [f64], offset: f64, dur: f64, highpass: bo
         let cs = w0.cos()
         let sn = w0.sin()
         let x = if start + n < src.len() { src[start + n] } else { 0.0 }
-        let y = if highpass {
+        let y = if kind == HIGH {
             let ten: f64 = 10.0
             let al = sn / (2.0 * ten.pow(q / 20.0))
             ((1.0 + cs) / 2.0 * (x + x2) - (1.0 + cs) * x1 + 2.0 * cs * y1 - (1.0 - al) * y2) / (1.0 + al)
+        } else if kind == LOW {
+            let ten: f64 = 10.0
+            let al = sn / (2.0 * ten.pow(q / 20.0))
+            ((1.0 - cs) / 2.0 * (x + x2) + (1.0 - cs) * x1 + 2.0 * cs * y1 - (1.0 - al) * y2) / (1.0 + al)
         } else {
             let al = sn / (2.0 * q)
             (al * (x - x2) + 2.0 * cs * y1 - (1.0 - al) * y2) / (1.0 + al)
@@ -155,7 +167,7 @@ priv fn raw_pop(src: [f64]) -> Vec<f64> {
     let o = silence(0.2)
     tone(mut o, false, 210.0, 50.0, 0.17, 0.95, 0.0, 0.006)
     tone(mut o, true, 540.0, 170.0, 0.05, 0.2, 0.0, 0.006)
-    noise(mut o, src, r.next() * 0.5, 0.035, true, 2600.0, 2600.0, 0.7, 0.22)
+    noise(mut o, src, r.next() * 0.5, 0.035, HIGH, 2600.0, 2600.0, 0.7, 0.22)
     o
 }
 
@@ -163,7 +175,7 @@ priv fn raw_pop(src: [f64]) -> Vec<f64> {
 priv fn raw_burst(src: [f64], v: u64) -> Vec<f64> {
     let r = Rng { s: 11 + v.to_u32() }
     let o = silence(0.54)
-    noise(mut o, src, r.next() * 0.5, 0.5, false, 2600.0, 380.0, 1.3, 0.6)
+    noise(mut o, src, r.next() * 0.5, 0.5, BAND, 2600.0, 380.0, 1.3, 0.6)
     tone(mut o, false, 580.0, 100.0, 0.4, 0.4, 0.0, 0.006)
     for i in 0..4 {
         let a = 420.0 + r.next() * 500.0
@@ -171,6 +183,50 @@ priv fn raw_burst(src: [f64], v: u64) -> Vec<f64> {
         let d = 0.08 + i.to_f64() * 0.07 + r.next() * 0.04
         tone(mut o, false, a, b, 0.06, 0.14, d, 0.006)
     }
+    o
+}
+
+// the tick's pop: deeper and wetter than the others, three random chirps after it; variant v, the page's random numbers in its order
+priv fn raw_tick(src: [f64], v: u64) -> Vec<f64> {
+    let r = Rng { s: 31 + v.to_u32() }
+    let o = silence(0.34)
+    tone(mut o, false, 150.0, 34.0, 0.3, 1.0, 0.0, 0.006)
+    tone(mut o, true, 330.0, 80.0, 0.09, 0.25, 0.0, 0.006)
+    noise(mut o, src, r.next() * 0.5, 0.2, LOW, 1500.0, 180.0, 0.9, 0.55)
+    for i in 0..3 {
+        let a = 300.0 + r.next() * 300.0
+        let b = 640.0 + r.next() * 400.0
+        tone(mut o, false, a, b, 0.05, 0.09, 0.1 + i.to_f64() * 0.07, 0.006)
+    }
+    o
+}
+
+// the mosquito's whine, a little higher or lower each time (variant v)
+priv fn raw_whine(v: u64) -> Vec<f64> {
+    let r = Rng { s: 41 + v.to_u32() }
+    let k = 0.94 + r.next() * 0.12
+    let o = silence(0.35)
+    tone(mut o, true, 540.0 * k, 610.0 * k, 0.32, 0.06, 0.0, 0.06)
+    tone(mut o, false, 1080.0 * k, 1250.0 * k, 0.32, 0.02, 0.0, 0.06)
+    o
+}
+
+// the flea's little spring (variant v)
+priv fn raw_hop(v: u64) -> Vec<f64> {
+    let r = Rng { s: 51 + v.to_u32() }
+    let k = 0.94 + r.next() * 0.12
+    let o = silence(0.18)
+    tone(mut o, false, 360.0 * k, 1250.0 * k, 0.07, 0.11, 0.0, 0.006)
+    tone(mut o, false, 1250.0 * k, 640.0 * k, 0.09, 0.045, 0.05, 0.006)
+    o
+}
+
+// "faster!": a whoosh that rises
+priv fn raw_fast(src: [f64]) -> Vec<f64> {
+    let r = Rng { s: 61 }
+    let o = silence(0.44)
+    noise(mut o, src, r.next() * 0.5, 0.4, BAND, 300.0, 2600.0, 1.1, 0.22)
+    tone(mut o, false, 220.0, 520.0, 0.3, 0.06, 0.0, 0.006)
     o
 }
 
@@ -182,7 +238,7 @@ priv fn raw_land(k: u64) -> Vec<f64> {
 }
 
 priv fn raw_slot(i: u64, src: [f64]) -> Vec<f64> {
-    if i == 0 { raw_jump() } else if i < POP { raw_collect(i - COLLECT0) } else if i == POP { raw_pop(src) } else if i < LAND0 { raw_burst(src, i - BURST0) } else { raw_land(i - LAND0) }
+    if i == 0 { raw_jump() } else if i < POP { raw_collect(i - COLLECT0) } else if i == POP { raw_pop(src) } else if i < LAND0 { raw_burst(src, i - BURST0) } else if i < TICK0 { raw_land(i - LAND0) } else if i < WHINE0 { raw_tick(src, i - TICK0) } else if i < HOP0 { raw_whine(i - WHINE0) } else if i < FAST { raw_hop(i - HOP0) } else { raw_fast(src) }
 }
 
 // ------------------------------------------------------------------ samples to WAV
@@ -230,7 +286,7 @@ priv fn all_wavs() -> Vec<Vec<u8>> {
 // players per slot: enough that quick repeats overlap instead of cutting each other off (when all are busy a new sound is dropped:
 // restarting a playing player blocks for 10 to 30 ms)
 priv fn player_count(i: u64) -> u64 {
-    if i == 0 { 5 } else if i <= POP { 4 } else { 3 }
+    if i == 0 { 5 } else if i <= POP { 4 } else if i >= TICK0 { 2 } else { 3 }
 }
 
 // one AVAudioPlayer. `until`: the media time until which a message to it (play, prepare, stop) may still be on its way or at work: nothing else is
@@ -283,6 +339,7 @@ pub struct Sounds {
     priv muted: bool
     priv awake: bool
     priv bursts: u64
+    priv turn: u64 // which variant the tick, whine and hop play next
     priv cursor: u64
     priv window: f64
     priv recent: u64
@@ -302,7 +359,7 @@ pub fn Sounds.new(level: f32) -> Sounds needs { Audio } {
         i += 1
     }
     let play = Audio.selector(c"play")
-    Sounds { slots: slots, keep: make_keepalive(play), play: play, prepare: prepare, stop: Audio.selector(c"stop"), muted: false, awake: true, bursts: 0, cursor: 0, window: 0.0, recent: 0, level: level }
+    Sounds { slots: slots, keep: make_keepalive(play), play: play, prepare: prepare, stop: Audio.selector(c"stop"), muted: false, awake: true, bursts: 0, turn: 0, cursor: 0, window: 0.0, recent: 0, level: level }
 }
 
 // prepareToPlay on one idle player of slot si that was not prepared since it last played: a prepared player starts at once (0.3 ms), one that
@@ -383,8 +440,31 @@ pub fn Sounds.collect(mut s: Sounds, n: u64) needs { Audio } {
     s.fire(COLLECT0 + std.num.min(n, 7))
 }
 
-pub fn Sounds.pop(mut s: Sounds) needs { Audio } {
-    s.fire(POP)
+// k: the kind of bug that was popped; the tick's is deeper and wetter (one of three variants, in turn)
+pub fn Sounds.pop(mut s: Sounds, k: u64) needs { Audio } {
+    if k == 3 {
+        s.fire(TICK0 + s.turn % BURSTS)
+        s.turn += 1
+    } else {
+        s.fire(POP)
+    }
+}
+
+// a mosquito comes into view
+pub fn Sounds.whine(mut s: Sounds) needs { Audio } {
+    s.fire(WHINE0 + s.turn % BURSTS)
+    s.turn += 1
+}
+
+// a flea hops
+pub fn Sounds.hop(mut s: Sounds) needs { Audio } {
+    s.fire(HOP0 + s.turn % BURSTS)
+    s.turn += 1
+}
+
+// the pace goes up
+pub fn Sounds.fast(mut s: Sounds) needs { Audio } {
+    s.fire(FAST)
 }
 
 // one of three variants, in turn

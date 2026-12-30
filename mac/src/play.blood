@@ -58,10 +58,12 @@ pub fn Player.tick(mut p: Player, mut g: Game, now: f64) needs { Mac } {
     if ia < 0 { return }
     let a = order[ia.to_u64()]
     let v = s[6]
-    if s[a + 3] == 1.0 {
+    let bk = s[272 + (a - 32) / 8] // the kind of the bug on this pillar
+    // a mosquito flies above his head: no jump. A flea needs a full jump, a tick a hop that comes down on it, a beetle a quick hop
+    if s[a + 3] == 1.0 && bk != 1.0 {
         let d = s[a + 4] - s[2]
-        if d > 0.0 && d < 0.33 * v + 18.0 {
-            p.press(mut g, now, if d > 0.2 * v { 90.0 } else { 160.0 })
+        if d > 0.0 && d < (if bk == 2.0 { 0.35 } else if bk == 3.0 { 0.36 } else { 0.33 }) * v + 18.0 {
+            p.press(mut g, now, if bk == 2.0 { 500.0 } else if bk == 3.0 { 250.0 } else if d > 0.2 * v { 90.0 } else { 160.0 })
             return
         }
     }

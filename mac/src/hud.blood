@@ -135,6 +135,7 @@ pub struct Hud {
     small: Label
     score: Label
     best: Label
+    fast: Label // "faster!", under the best score
     hint: Label
     mute: Id
     muted: bool
@@ -160,6 +161,8 @@ pub struct Hud {
     end_op: Tween
     end_at: f64
     pulse_at: f64
+    fast_at: f64 // when "faster!" went up (-1: not showing), and whether with reduced motion
+    fast_rm: bool
     best_text: str
     score_text: str
     end_new: bool
@@ -181,6 +184,7 @@ pub fn Hud.new(fonts: Fonts, cs: Id, root: Id, v: View) -> Hud needs { Mac } {
     let small = Label.new(group)
     let score = Label.new(group)
     let best = Label.new(group)
+    let fast = Label.new(group)
     let hint = Label.new(root)
     let mute = new_layer()
     at(mute, v.w - 52.0, 8.0, 44.0, 44.0, v.h)
@@ -206,19 +210,20 @@ pub fn Hud.new(fonts: Fonts, cs: Id, root: Id, v: View) -> Hud needs { Mac } {
     let e_foot = Label.new(end)
     let e_foot2 = Label.new(end)
     let h = Hud {
-        v: v, cs: cs, fs: fs, group: group, name: name, small: small, score: score, best: best, hint: hint,
+        v: v, cs: cs, fs: fs, group: group, name: name, small: small, score: score, best: best, fast: fast, hint: hint,
         mute: mute, muted: false, mute_down: false,
         end: end, panel: panel, shade: shade, e_score: e_score, e_best: e_best, e_again: e_again, e_foot: e_foot, e_foot2: e_foot2, icon_l: il, icon_r: ir,
         wait: true, dead: false, hint_text: "", hint_off: false,
         hud_op: Tween { from: 1.0, to: 1.0, t0: 0.0, dur: 0.25 },
         hint_op: Tween { from: 1.0, to: 1.0, t0: 0.0, dur: 0.2 },
         end_op: Tween { from: 0.0, to: 0.0, t0: 0.0, dur: 0.3 },
-        end_at: -1.0, pulse_at: -1.0, best_text: "", score_text: "", end_new: false, end_shown: false, panel_top: 0.0, panel_h: 0.0, again_cy: 0.0, last_under: 0.0,
+        end_at: -1.0, pulse_at: -1.0, fast_at: -1.0, fast_rm: false, best_text: "", score_text: "", end_new: false, end_shown: false, panel_top: 0.0, panel_h: 0.0, again_cy: 0.0, last_under: 0.0,
     }
     h.draw_shade()
     h.draw_mute()
     h.draw_footer(fonts)
     h.draw_name(fonts)
+    h.draw_fast(fonts)
     h
 }
 
@@ -311,6 +316,23 @@ pub fn Hud.draw_name(mut h: Hud, fonts: Fonts) needs { Mac } {
     h.name.set(fonts, h.cs, v.dpr, "Blood Runner", fs * 0.9, 800.0, 0.0 - 0.033 * fs * 0.9, hex(TEXT), sh)
     let ss = maxf(14.0, 0.34 * fs * 0.9)
     h.small.set(fonts, h.cs, v.dpr, "a fan game, made in Blood", ss, 500.0, 0.005 * ss, hex(0xffd9c9), no_shadow())
+}
+
+// the text that flashes under the score when the pace goes up
+pub fn Hud.draw_fast(mut h: Hud, fonts: Fonts) needs { Mac } {
+    let fs = h.fs * 0.4
+    h.fast.set(fonts, h.cs, h.v.dpr, "faster!", fs, 800.0, 0.01 * fs, hex(0xffd9b8), Shadow { dx: 0.0, dy: 1.0, blur: 14.0, k: rgba(27.0, 4.0, 16.0, 0.6) })
+    Mac.l_opacity(h.fast.layer, 0.0)
+}
+
+// "faster!": it fades up and away in a second (with reduced motion: only the fade); a new run or the end takes it away
+pub fn Hud.flash_fast(mut h: Hud, now: f64, rm: bool) {
+    h.fast_at = now
+    h.fast_rm = rm
+}
+
+pub fn Hud.cancel_fast(mut h: Hud) {
+    h.fast_at = -1.0
 }
 
 // ---- state changes (the page's body classes)
@@ -461,10 +483,11 @@ pub fn Hud.update(mut h: Hud, now: f64, hint_y: f64, rm: bool) needs { Mac } {
         Mac.l_hidden(h.small.layer, true)
         Mac.l_hidden(h.score.layer, false)
         h.score.put_centre(cx, top + (fs - h.score.asc - h.score.desc) / 2.0 + h.score.asc, v.h)
-        // the score pops when an item is collected: scale about the middle, 60% down
+        // the score pops when an item is collected or a bug popped: scale about the middle, 60% down (1, 1.16, 1 in 240 ms, the whole time eased like `ease-out`)
         let t = (now - h.pulse_at) / 0.24
         if h.pulse_at >= 0.0 && t < 1.0 {
-            let s = if t < 0.5 { 1.0 + 0.16 * ease_out(t * 2.0) } else { 1.16 - 0.16 * ease_out((t - 0.5) * 2.0) }
+            let e = ease_out(t)
+            let s = 1.0 + 0.16 * (if e < 0.5 { e * 2.0 } else { 2.0 - e * 2.0 })
             h.score.pose(v.h, cx, top + 0.6 * fs, s, 0.0)
         } else {
             h.score.pose(v.h, cx, top + 0.6 * fs, 1.0, 0.0)
@@ -473,6 +496,23 @@ pub fn Hud.update(mut h: Hud, now: f64, hint_y: f64, rm: bool) needs { Mac } {
     }
     let bfs = fs * 0.253
     h.best.put_centre(cx, top + hud_h + line_gap + (bfs - h.best.asc - h.best.desc) / 2.0 + h.best.asc, v.h)
+    // "faster!": the margins of the empty best line and of this one collapse into one, so it sits closer when there is no best yet
+    let ffs = fs * 0.4
+    let ftop = top + hud_h + line_gap + (if h.best_text.len() > 0 { bfs + 0.14 * fs } else { 0.0 })
+    h.fast.put_centre(cx, ftop + (ffs - h.fast.asc - h.fast.desc) / 2.0 + h.fast.asc, v.h)
+    let fu = (now - h.fast_at) / 1.0
+    if h.fast_at >= 0.0 && fu < 1.0 {
+        // the page: opacity 0, 1 at 18% (15% with reduced motion), 0 and scale .9, 1, 1.2, the whole second eased like `ease-out`
+        let p = ease_out(fu)
+        let pk = if h.fast_rm { 0.15 } else { 0.18 }
+        let up = p < pk
+        let f = if up { p / pk } else { (p - pk) / (1.0 - pk) }
+        Mac.l_opacity(h.fast.layer, (if up { f } else { 1.0 - f }).to_f32())
+        h.fast.pose(v.h, cx, ftop + ffs / 2.0, if h.fast_rm { 1.0 } else if up { 0.9 + 0.1 * f } else { 1.0 + 0.2 * f }, 0.0)
+    } else {
+        h.fast_at = -1.0
+        Mac.l_opacity(h.fast.layer, 0.0)
+    }
     // the hint
     h.hint_op.go(if h.hint_off { 0.0 } else { 1.0 }, now)
     let hfs = clampf(fs * 0.36, 15.0, 22.0)

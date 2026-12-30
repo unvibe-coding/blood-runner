@@ -8,7 +8,7 @@ A small one-button jumping game, built in [Blood](https://github.com/anomalyco/b
 
 | | Web (`game/`) | Mac (`mac/`) |
 |---|---|---|
-| Written in Blood | the rules, 408 lines, compiled to 18 KB of WebAssembly | everything, about 5,200 lines |
+| Written in Blood | the rules, 408 lines, compiled to 18 KB of WebAssembly | everything, about 5,700 lines |
 | Other code | JavaScript and HTML for drawing, sound and buttons | none: Blood calls macOS directly |
 | Size | 68 KB to download | 1.4 MB app |
 

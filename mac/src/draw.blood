@@ -13,7 +13,7 @@ pub fn Game.camera(mut g: Game, alpha: f64, dt: f64) -> Pose needs { Mac } {
     let ix = li(g.prev[2], g.s[2], alpha)
     let iy = li(g.prev[3], g.s[3], alpha)
     let dy = iy + li(g.yo_p, g.yo, alpha)
-    let vw_to = clampf(360.0 + (g.s[6] - 180.0) * 60.0 / 160.0, 360.0, 420.0)
+    let vw_to = clampf(360.0 + (g.s[6] - 180.0) * 135.0 / 240.0, 360.0, 495.0)
     g.v.vw += (vw_to - g.v.vw) * (1.0 - (0.0 - dt * 0.6).exp())
     g.v.scale = minf(g.v.w / g.v.vw, g.v.h / 400.0)
     g.v.cam_y += (clampf(dy * 0.5, 0.0, 90.0) - g.v.cam_y) * (1.0 - (0.0 - dt * 3.0).exp())
@@ -222,12 +222,21 @@ pub fn Game.draw_world(mut g: Game, pose: Pose, alpha: f64, dt: f64) needs { Mac
         if g.s[p + 3] != 1.0 { continue }
         let bx = li(g.prev[p + 4], g.s[p + 4], alpha)
         if bx < vl - 30.0 || bx > vr + 30.0 { continue }
-        draw_bug(c, bx, g.s[p + 2], g.s[p + 5], g.anim, 1.0, 1.0, 0.0, i.to_f64() * 1.3)
+        let k = g.s[272 + i].to_u64()
+        let by = li(g.prev[284 + i], g.s[284 + i], alpha)
+        let cl = fmod(g.s[296 + i] + alpha * STEP, 1.2)
+        if k == 1 || (k == 2 && by > 1.0) { // the shadow tells the height
+            let f = 1.0 - by / 140.0
+            Mac.set_alpha(c, 0.8 * f)
+            draw_img(c, g.sc.sp.shadow.img, bx - 24.0 * f, 0.0 - g.s[p + 2] - 0.5 - 6.4 * f, 48.0 * f, 12.8 * f)
+            Mac.set_alpha(c, 1.0)
+        }
+        draw_bug(c, g.sc.paints, g.sc.sp.glow, k, bx, g.s[p + 2] + by, g.s[p + 5], g.anim, 1.0, 1.0, 0.0, i.to_f64() * 1.3, cl)
     }
     for b in g.fx.bugs {
         if b.on {
             let q = if b.t < 0.14 { b.t / 0.14 } else { 1.0 }
-            draw_bug(c, b.x, b.y, b.dir, g.anim, 1.0 + 0.3 * q, 1.0 - 0.76 * q, b.rot, 0.0)
+            draw_bug(c, g.sc.paints, g.sc.sp.glow, b.k, b.x, b.y, b.dir, g.anim, 1.0 + 0.3 * q, 1.0 - 0.76 * q, b.rot, 0.0, b.cl)
         }
     }
     t0 = g.lap(5, t0)
