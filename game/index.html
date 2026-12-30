@@ -53,15 +53,19 @@ button:focus-visible{outline:3px solid #fff3ea;outline-offset:3px}
 #share:active{background:rgba(255,255,255,.16)}
 #share svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 #end footer{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 18px);font-size:11.5px;line-height:1.5;color:rgba(255,185,166,.72);letter-spacing:.01em}
-#end footer b{font-weight:500;color:rgba(255,217,201,.9)}
-/* comes a little later than the rest, so that a player who is still tapping does not open it by accident */
-#by{display:flex;flex-wrap:wrap;justify-content:center;align-content:center;gap:0 .3em;min-height:44px;width:fit-content;margin:0 auto 6px;padding:0 14px;pointer-events:auto;touch-action:manipulation;font-size:15px;line-height:1.35;color:#ffd9c9;text-decoration:none;visibility:hidden;opacity:0}
-#end.on #by{visibility:visible;opacity:1;transition:opacity .3s .8s,visibility 0s .8s}
-#by:focus-visible{outline:3px solid #fff3ea;outline-offset:-3px}
+/* the links come a little later than the rest, so that a player who is still tapping does not open one by accident */
+#end footer a{display:flex;align-items:center;justify-content:center;min-height:44px;width:fit-content;pointer-events:auto;touch-action:manipulation;color:#ffd9c9;text-decoration:none;visibility:hidden;opacity:0}
+#end footer nav{display:flex;justify-content:center;gap:0 4px;font-size:14px}
+#end footer nav a{gap:7px;padding:0 12px;font-weight:500}
+#end footer svg{width:20px;height:20px;flex:none}
+#end #by{flex-wrap:wrap;align-content:center;gap:0 .3em;margin:0 auto;padding:0 14px;font-size:15px;line-height:1.35}
+#end.on footer a{visibility:visible;opacity:1;transition:opacity .3s .8s,visibility 0s .8s}
+#end footer a:focus-visible{outline:3px solid #fff3ea;outline-offset:-3px}
 #end #by b{font-weight:700;color:#fff3ea;text-decoration:underline;text-underline-offset:.2em}
 #fail{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:24px;text-align:center;font-weight:500;font-size:18px;color:#ffe9dc}
 @media (orientation:landscape){#hud{top:calc(env(safe-area-inset-top) + 4vh)}body.wait #hud{right:40vw}}
 @media (orientation:landscape) and (max-height:520px){
+ #end{padding-bottom:calc(env(safe-area-inset-bottom) + 84px)}
  #end .panel{flex-direction:row;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 28px;max-width:92vw}
  #end .panel>div{width:auto}
  #endScore{font-size:min(30vh,120px)!important}
@@ -87,7 +91,10 @@ button:focus-visible{outline:3px solid #fff3ea;outline-offset:3px}
   <div class="col"><div id="again"><span>tap to run again</span></div>
   <button id="share" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3.5M7.6 7.6 12 3.2l4.4 4.4M5 12.5V19a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-6.5"/></svg><span id="shareText">share</span></button></div>
  </div>
- <footer><a id="by" href="https://brixus365.com/?utm_source=blood-runner&amp;utm_medium=game" target="_blank" rel="noopener"><span>Made by <b>Brixus365</b>:</span><span>the next generation tool for marketers</span></a>Game rules written in Blood by AI agents<br><b>@unvibe_coding</b></footer>
+ <footer><a id="by" href="https://brixus365.com/?utm_source=blood-runner&amp;utm_medium=game" target="_blank" rel="noopener"><span>Made by <b>Brixus365</b>:</span><span>the next generation tool for marketers</span></a>
+  <nav><a href="https://www.instagram.com/unvibe_coding/" target="_blank" rel="noopener" aria-label="unvibe_coding on Instagram"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5.4"/><circle cx="12" cy="12" r="4.2"/><circle cx="17.2" cy="6.8" r="1.3" fill="currentColor" stroke="none"/></svg>@unvibe_coding</a>
+  <a href="https://github.com/unvibe-coding/blood-runner" target="_blank" rel="noopener" aria-label="See the code on GitHub"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>see the code</a></nav>
+  Game rules written in Blood by AI agents</footer>
 </section>
 <p id="fail">Could not load the game. Reload the page.</p>
 <script type="module" src="drip.js"></script>
