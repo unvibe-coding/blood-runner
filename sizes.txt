@@ -1,0 +1,4 @@
+Size of the game, in bytes (gzip: about what a phone downloads; the font is already compressed)
+
+file               plain      gzip
+drip.js            51462     17602

@@ -1,7 +1,7 @@
 // Films a planned run on the real page: node tools/record.mjs OUT.mp4 [seed]        1080x1920, 60 frames a second, with the game's own sound
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { execFileSync, spawn } from 'node:child_process';
 import { serve, pw } from './browser.mjs'; import { best } from './plan.mjs';
-const PARTS = 4, FRAME = 16, AFTER = 2.2; // the page's clock moves 16 ms per picture
+const PARTS = Math.max(4, os.availableParallelism() - 3), FRAME = 16, AFTER = 2.2; // the page's clock moves 16 ms per picture
 async function part(k, dir, job) {
   const srv = await serve(), b = await pw.webkit.launch(), p = await (await b.newContext({ viewport: { width: 360, height: 640 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true })).newPage();
   await p.clock.install({ time: 1e12 });
