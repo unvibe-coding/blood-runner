@@ -295,7 +295,7 @@ pub fn Hud.draw_footer(mut h: Hud, fonts: Fonts) needs { Mac } {
     let v = h.v
     let a = rgba(255.0, 185.0, 166.0, 0.72)
     let sh = no_shadow()
-    h.e_foot.set(fonts, h.cs, v.dpr, "Game rules written in Blood by AI agents", 11.5, 400.0, 0.115, a, sh)
+    h.e_foot.set(fonts, h.cs, v.dpr, "Written entirely in Blood by AI agents", 11.5, 400.0, 0.115, a, sh)
     h.e_foot2.set(fonts, h.cs, v.dpr, "@unvibe_coding", 11.5, 500.0, 0.115, rgba(255.0, 217.0, 201.0, 0.9), sh)
     // 11.5px text on a 17.25px line, two lines ending 18px above the bottom: the first baseline at 747.5 + 1.15 + ascent
     let top = v.h - 18.0 - 34.5
