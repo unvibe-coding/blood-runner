@@ -1,0 +1,5 @@
+Bash  cd . && ls -la && cat SPEC.md && cat drip.rs && cat build.sh test.sh
+Bash  cd . && cat bridge.rs test-native.mjs && cat test.mjs
+Write  ./drip.rs
+Bash  cd . && ./build.sh 2>&1 | tail -30
+Bash  cd . && ./test.sh 2>&1 | tail -70

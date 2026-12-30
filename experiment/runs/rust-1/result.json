@@ -1,0 +1,24 @@
+{
+ "name": "rust-1",
+ "setup": "native",
+ "result": "48 of 48 checks passed",
+ "builds": 1,
+ "failed_builds": 0,
+ "test_runs": 1,
+ "guide_calls": [],
+ "minutes_to_pass": 4.2,
+ "minutes_last_action": 4.2,
+ "tokens": {
+  "input_tokens": 12,
+  "output_tokens": 32783,
+  "cache_creation_input_tokens": 93786,
+  "cache_read_input_tokens": 404109
+ },
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "tool_calls": 5,
+ "code_lines": 177,
+ "wasm_bytes": null,
+ "suspicious": []
+}
