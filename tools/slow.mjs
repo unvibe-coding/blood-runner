@@ -3,7 +3,7 @@
 //   curl 'localhost:PORT/do?wait=300'            let 300 ms pass
 //   curl 'localhost:PORT/do?press=200&wait=400'  press for 200 ms, then let 400 ms pass
 // Every answer names a new screenshot. /do?film=5&wait=500 also takes 5 pictures spread over the time.
-import http from 'node:http'; import { serve } from './browser.mjs'; import pw from '/path/to/node_modules/playwright-core/index.js';
+import http from 'node:http'; import { serve, pw } from './browser.mjs';
 const [dir, port, shots, size = '390x844'] = process.argv.slice(2), [width, height] = size.split('x').map(Number), srv = await serve(dir);
 const b = await pw.webkit.launch(), p = await (await b.newContext({ viewport: { width, height }, deviceScaleFactor: 1, hasTouch: true, isMobile: true })).newPage(); let n = 0, clock = 0;
 await p.clock.install(); await p.goto(srv.url); await p.waitForFunction(() => window.drip?.S?.()); await p.clock.pauseAt(Date.now() + 1000);

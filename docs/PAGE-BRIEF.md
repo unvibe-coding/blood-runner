@@ -9,7 +9,7 @@ Files, nothing else: `game/index.html`, `game/drip.js` (plain ES module, no buil
 No request to any other host, no tracking, no cookies. Only `localStorage` for best score and mute, always in try/catch (some in-app browsers block it).
 
 ## The look
-`look.png` and `look.html` in `the job folder` are the decided look (1080x1920 = a phone at 390 wide). Read-only folder. Match its colours, gradients, shapes and proportions; take the numbers from `look.html`.
+`look.png` and `look.html` in the folder of the job description are the decided look (1080x1920 = a phone at 390 wide). Read-only folder. Match its colours, gradients, shapes and proportions; take the numbers from `look.html`.
 Black pillars with wet red tops that drip, huge pale moon, deep red sky, black bugs. Playful, never horror.
 The game must look at least as good as the picture, because it moves.
 

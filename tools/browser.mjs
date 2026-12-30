@@ -1,6 +1,7 @@
 // Shared helpers for playing the real page in a real browser engine. Uses the Playwright copy already on this Mac.
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
-import pw from '/path/to/node_modules/playwright-core/index.js';
+// Path of an installed playwright-core: from the environment, or from the one-line file .playwright-path (not in git)
+export const pw = (await import(process.env.PLAYWRIGHT_CORE || (await import('node:fs')).readFileSync(new URL('../.playwright-path', import.meta.url), 'utf8').trim())).default;
 export const root = path.resolve(import.meta.dirname, '..');
 const types = { html: 'text/html', js: 'text/javascript', wasm: 'application/wasm', woff2: 'font/woff2' };
 export function serve(dir = root + '/game') {

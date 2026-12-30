@@ -1,3 +1,4 @@
 .DS_Store
 .run/store
 node_modules
+.playwright-path
