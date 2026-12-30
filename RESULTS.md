@@ -36,7 +36,7 @@ Blood ran about 75 times faster than Python, 1.2 times slower than Rust and 1.5 
 
 ## The game
 
-Blood Runner is in `game/`; `./play.sh` prints the address for a phone in the same Wi-Fi. Every rule is Blood (run "with 2", then tuned for play); drawing, sound and buttons are JavaScript. 51 checks pass on the `.wasm` file the page loads. In one, a bot plays 1,000 levels up to full speed and always finds a way (it may take moves back, so this shows no gap is impossible, not that the game is easy). 15 scenarios pass in the engines of Safari and Chrome. An agent that played it cold found the first deaths unfair; two Fable reviews then found three mistakes in the rules. All are fixed. `gameplay.mp4` is a planned run on the real page, 4% slower than real time.
+Blood Runner is in `game/`; `./play.sh` prints the address for a phone in the same Wi-Fi. Every rule is Blood (run "with 2", then tuned for play); drawing, sound and buttons are JavaScript. 51 checks pass on the `.wasm` file the page loads. In one, a bot plays 1,000 levels up to full speed and always finds a way (it may take moves back, so this shows no gap is impossible, not that the game is easy). 15 scenarios pass in the engines of Safari and Chrome. An agent that played it cold found the first deaths unfair; two Fable reviews then found three mistakes in the rules. All are fixed. The clip in the README is a planned run on the real page, 4% slower than real time.
 
 ## The Mac version
 
@@ -45,11 +45,7 @@ Blood Runner is in `game/`; `./play.sh` prints the address for a phone in the sa
 ## Not finished, or not known
 
 - **Not tried on a real phone** or in Instagram's browser. Sounds were measured, not heard.
-- **The mascot is Blood's, redrawn.** The code is MIT, but I found no terms for the mascot. Ask or credit its makers before posting.
+- **The mascot is Blood's, redrawn.** The code is MIT, but I found no terms for the mascot. It belongs to its makers.
 - **The Santa hat** dates in January. `HAT = false` in `game/drip.js` takes it off.
 - **Mac version:** tried on this Mac only. When many sounds overlap, some start about 10 to 30 ms late.
 - Difficulty was set with simulated players (a first try lasts about 20 seconds), not people.
-
-## Where to put it
-
-**Cloudflare Pages**: drag the `game/` folder into a new project. [Plain files are free without a limit](https://developers.cloudflare.com/pages/functions/pricing/), so a reel that takes off costs nothing. The price is an account and a `….pages.dev` address unless you connect your own. GitHub Pages is as simple, but on the free plan [the repository must be public and 100 GB a month is a soft limit](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits). itch.io puts its own page and one more tap before the game. Nothing is hosted now.
