@@ -1,0 +1,27 @@
+Bash  cd . && ls -la && cat SPEC.md && cat src/drip.blood && cat package.blood && cat build.sh test.sh
+Bash  cd . && cat test.mjs
+Write  ./src/drip.blood
+Write  ./src/drip.blood
+Bash  cd . && ./build.sh
+Bash  cd ./src && sed -i '' \
+ -e 's/let i = x as i64/let i = x.to_i64()/' \
+ -e 's/let f = i as f64/let f = i.to_f64()/' \
+ -e 's/((s\[16\] as u64) + 2654435769)/(s[16].to_u64() + 2654435769)/' \
+ -e 's/s\[16\] = t as f64/s[16] = t.to_f64()/' \
+ -e 's/(z as f64) \/ 4294967296.0/z.to_f64() \/ 4294967296.0/' \
+ -e 's/(j as f64)/j.to_f64()/' \
+ -e 's/((seed as u64) + 2654435769)/(seed.to_u64() + 2654435769)/' \
+ -e 's/state\[16\] = z as f64/state[16] = z.to_f64()/' drip.blood && grep -n ' as ' drip.blood; cd .. && ./build.sh
+Bash  cd . && sed -i '' 's/let mut /let /' src/drip.blood && ./build.sh
+Bash  cd . && sed -i '' 's/usize/u64/g' src/drip.blood && ./build.sh
+Bash  cd . && sed -i '' \
+ -e 's/let hd = 0.0/let hd: f64 = 0.0/' \
+ -e 's/let cause = 0.0/let cause: f64 = 0.0/' \
+ -e 's/let ev = 0.0/let ev: f64 = 0.0/' \
+ -e 's/let best = 0.0/let best: f64 = 0.0/' \
+ -e 's/let h = 0.0/let h: f64 = 0.0/' \
+ -e 's/rnd(s)/rnd(mut s)/g' \
+ -e 's/make_pillar(s,/make_pillar(mut s,/' \
+ -e 's/make_pillar(state,/make_pillar(mut state,/' \
+ -e 's/refresh(state)/refresh(mut state)/' src/drip.blood && ./build.sh
+Bash  cd . && ./test.sh

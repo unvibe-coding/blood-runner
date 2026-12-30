@@ -1,0 +1,10 @@
+Bash  cd . && ls -la && cat SPEC.md && cat BLOOD-SKILL.md && cat src/drip.blood package.blood
+Bash  cd . && cat build.sh guide.sh test.sh && ./guide.sh list
+Bash  cd . && ./guide.sh language; ./guide.sh ffi
+Bash  cd . && ./guide.sh traps; ./guide.sh ownership
+Bash  cd . && cat test.mjs
+Bash  cd . && ./guide.sh overview; ./guide.sh style; ./guide.sh std | head -80; ./guide.sh perf | head -60
+Bash  cd . && for t in overview std language ownership effects bytes packages concurrency testing ui perf ffi style naming traps upgrading; do ./guide.sh $t > /tmp/claude-g-$t.txt 2>&1; done; grep -n -i -E "sqrt|floor|const |std\.math|\.abs\(|f64" /tmp/claude-g-*.txt | head -50
+Write  ./src/drip.blood
+Bash  cd . && ./build.sh 2>&1 | head -60
+Bash  cd . && ./test.sh 2>&1 | tail -70

@@ -2,3 +2,4 @@
 .run/store
 node_modules
 .playwright-path
+__pycache__

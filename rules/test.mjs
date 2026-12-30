@@ -155,7 +155,7 @@ test('after the end nothing moves', g => {
 test('hitting the side of a higher pillar: stops, slides down, ends', g => {
   scene(g, [{ x0: -300, x1: 100 }, { x0: 130, x1: 900, top: 100 }]); run(g, 80); near(g.S[2], 116, 0.01, 'x at the wall'); const d = g.S[7]; run(g, 5); near(g.S[7], d, 1e-6, 'distance must stop at the wall'); run(g, 300); ok(g.S[11] === 1, `cause ${g.S[11]}`);
 });
-test('a pillar only a little too high is forgiven', g => { // feet 22 below the edge while falling, then 26
+test('a pillar only a little too high is forgiven', g => { // feet 22 below the edge while falling, then 26 (one step falls 0.2 more)
   scene(g, [{ x0: 10, x1: 900, top: 50 }], { x: -5, y: 28, air: true }); ok(run(g, 3) & EV.land, 'did not land'); ok(g.S[3] === 50, `y ${g.S[3]}`);
   scene(g, [{ x0: 10, x1: 900, top: 50 }], { x: -5, y: 24, air: true }); ok(!(run(g, 5) & EV.land), 'landed from 26 below the edge'); near(g.S[2], -4, 0.01, 'x at the wall');
 });
@@ -272,7 +272,13 @@ test('the good jump collects all 4 items', g => {
     const v = speedAt(A.x1), reach = v * airOf(B.top - A.top), sx = A.x1 - (reach - (B.x0 - A.x1)) / 2; until(g, () => g.S[2] < sx - 1); run(g, 70, 1); until(g, () => !g.S[5] && g.S[1] === 1); ok(g.S[8] === 4 && g.S[3] === B.top, `seed ${s}: ${g.S[8]} items, y ${g.S[3]}`); }
   ok(tried >= 20, `only ${tried} levels had items over the first gap`);
 });
-test('1,000 seeds: a bot never meets an impossible jump', g => { for (let s = 0; s < 1000; s++) { g.init(s, 0); const why = bot(g, 3000); ok(!why, `seed ${s}: ${why}`); } });
+test('1,000 seeds: a bot that may take moves back always finds a way, up to full speed', g => { for (let s = 0; s < 1000; s++) { g.init(s, 0); const why = bot(g, 31000); ok(!why, `seed ${s}: ${why}`); } });
+test('running on without a jump never crosses a gap to a pillar of the same height or higher', g => {
+  for (const top of [0, 10, 20]) for (let gap = 30; gap <= 140; gap += 10) { scene(g, [{ x0: -300, x1: 100 }, { x0: 100 + gap, x1: 900, top }]); run(g, 400); ok(g.S[1] === 2 && g.S[11] === 1, `crossed ${gap} wide, ${top} up`); }
+});
+test('distance and score never go down (300 seeds, random presses)', g => {
+  let r = 9; for (let s = 0; s < 300; s++) { g.init(s, 0); let d = 0, sc = 0, h = 0; for (let i = 0; i < 4000 && g.S[1] === 1; i++) { if (i % 9 === 0) { r = (r * 48271) % 2147483647; h = r % 3 ? 0 : 1; } g.step(h); ok(g.S[7] >= d && g.S[9] >= sc, `seed ${s}, step ${i}`); d = g.S[7]; sc = g.S[9]; } }
+});
 test('a bot survives 2 minutes at rising speed (12 seeds)', g => { for (let s = 0; s < 12; s++) { g.init(s * 77 + 5, 0); const why = bot(g, 31000); ok(!why, `seed ${s * 77 + 5}: ${why}`); } });
 
 export { bot, pillars, T };

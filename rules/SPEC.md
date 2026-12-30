@@ -70,9 +70,9 @@ Items `4*i .. 4*i+3` belong to pillar `i`: they float over the gap that leads to
 2. `time += DT`. A **press** is `held = 1` now when it was 0 in the previous step (or at init). A press starts the jump buffer at BUFFER seconds.
 3. If status is 0 (waiting) and there was a press, status becomes 1.
 4. **Jump:** if the buffer is running and the drop is grounded or its coyote time is running: `vy = JUMP_V`, grounded = 0, event 1, clear buffer and coyote. So one press gives at most one jump, and holding the button never jumps again by itself. A jump and a buffered jump behave the same.
-5. **Run:** `speed = speedAt(distance)`, `x += speed * DT`. If status is 1, `distance` grows by how far x really moved after step 6.
+5. **Run:** `speed = speedAt(distance)`, `x += speed * DT`. If status is 1, `distance` grows by how far x really moved after step 6, and never shrinks.
    If status is 0, the ground is endless instead: move every pillar other than the one the drop stands on (`x0, x1, bugX, bugMin, bugMax`) and every item by the same `speed * DT`, and move only `x1` of the pillar the drop stands on. Distance stays 0.
-6. **Wall:** if the drop overlaps a pillar sideways (`x + FOOT > x0` and `x - FOOT < x1`) while `y < top - STEP_UP`, it hit the pillar's side: put it at `x = x0 - FOOT`. It then slides down and falls.
+6. **Wall:** if the drop overlaps a pillar sideways (`x + FOOT > x0` and `x - FOOT < x1`) while `y < top - STEP_UP`, it hit the pillar's side: put it at `x = x0 - FOOT`. It then slides down and falls. After walking off an edge without a jump or a bounce, STEP_UP counts as 0 here and in step 7, so that no gap can be crossed by just running on.
 7. **Up and down:**
    - Grounded: if no pillar with this `top` is under the feet any more (`x + FOOT > x0` and `x - FOOT < x1`), it leaves the ground: grounded = 0, and its coyote time starts at COYOTE seconds. It begins to fall in this step.
    - Not grounded: gravity is G_HOLD while rising (`vy > 0`) with the button held in this step or during a bounce, G_CUT while rising otherwise, G_FALL while not rising. `vy -= gravity * DT`, not below `-MAX_FALL`, then `y += vy * DT`. Then, if `vy <= 0` and a pillar is under the feet with `top - STEP_UP <= y <= top`: land. `y = top`, `vy = 0`, grounded = 1, event 2, the bounce is over.

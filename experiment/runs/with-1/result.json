@@ -46,5 +46,7 @@
  "tool_calls": 10,
  "code_lines": 306,
  "wasm_bytes": 12096,
- "suspicious": []
+ "suspicious": [
+  "Bash cd . && for t in overview std language ownership effects bytes packages concurrency testing ui perf ffi style naming traps upgrading; do ./guide.sh $t > /tmp/claude-g-$t.txt 2>&1; done; grep -n -i -E \"sqrt|floor|const |std\\.math|\\.abs\\(|f64\" /tmp/claude-g-*.txt | head -50"
+ ]
 }

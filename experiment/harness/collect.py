@@ -7,7 +7,7 @@ import hashlib, json, os, re, shutil, subprocess, sys
 
 here = os.path.dirname(os.path.abspath(__file__)); exp = os.path.dirname(here)
 folder, transcript, name = os.path.abspath(sys.argv[1]), sys.argv[2], sys.argv[3]
-python = os.path.exists(folder + "/drip.py"); native = os.path.exists(folder + "/Cargo.toml") or os.path.exists(folder + "/drip.c")
+python = os.path.exists(folder + "/drip.py"); native = os.path.exists(folder + "/test-native.mjs")
 setup = "python" if python else "native" if native else "with" if os.path.exists(folder + "/guide.sh") else "without"
 
 calls, first, last, seen, ids = [], None, None, {}, set()
@@ -20,7 +20,7 @@ for line in open(transcript):
 tok = {k: sum(u.get(k) or 0 for u, _ in seen.values()) for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")}
 
 # the run lived in scratchpad/runs/NAME, also when the folder has been moved since
-home = "SCRATCH/runs/" + os.path.basename(folder)
+home = os.path.dirname(os.path.dirname(folder)) + "/runs/" + os.path.basename(folder)
 suspicious = []
 for tool, inp in calls:
     text = json.dumps(inp)
@@ -30,7 +30,7 @@ for tool, inp in calls:
         if not ok: suspicious.append(f"{tool} {p}")
     elif tool == "Bash":
         c = inp.get("command", "").replace(home, ".")
-        if re.search(r"\.blood/|std-store|toolchains|/share/|blood-game|scratchpad|\bcurl\b|\bwget\b|https?://|\.run\b|\bfind\s+[/~]|\bgrep\s+-r\S*\s+\S+\s+[/~]", c) or re.search(r"(^|[;&|(\s])blood(-dev)?\s+(guide|show|map|check|test|build|run|lint|new|pkg|help|-)", c) or re.search(r"(^|\s)(/Users|/opt|~)/", c):
+        if re.search(r"\.blood/|std-store|toolchains|/share/|blood-game|scratchpad|\bcurl\b|\bwget\b|https?://|\.run\b|\bfind\s+[/~]|\bgrep\s+-r\S*\s+\S+\s+[/~]", c) or re.search(r"(^|[;&|(\s])blood(-dev)?\s+(guide|show|map|check|test|build|run|lint|new|pkg|help|-)", c) or re.search(r"(^|[\s>=\"\'])(/Users|/opt|/tmp|/private|/var|~|\.\.)/", c):
             suspicious.append("Bash " + c[:300])
     elif tool in ("WebSearch", "WebFetch", "Agent", "Skill") or tool.startswith("mcp__"):
         suspicious.append(f"{tool} {text[:200]}")
@@ -57,4 +57,6 @@ res = {"name": name, "setup": setup, "result": out.strip().splitlines()[-1], "bu
        "wasm_bytes": os.path.getsize(folder + "/drip.wasm") if os.path.exists(folder + "/drip.wasm") else None, "suspicious": suspicious}
 dest = f"{exp}/runs/{name}"
 shutil.copytree(folder, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns("store", "target", "__pycache__", "SPEC.md", "test.mjs"))
+def clean(t): return t.replace(home, ".").replace(os.path.expanduser("~"), "~")
+open(dest + "/commands.txt", "w").write("".join(f"{t}  {clean(i.get('command') or i.get('file_path') or json.dumps(i))}\n" for t, i in calls))  # every tool call, for readers
 open(dest + "/final-test.txt", "w").write(out); json.dump(res, open(dest + "/result.json", "w"), indent=1); print(json.dumps(res, indent=1))

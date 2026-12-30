@@ -1,6 +1,6 @@
 namespace drip
 
-// State slots (all f64): see SPEC.md. Mine: 12 jump buffer, 13 coyote, 14 previous held, 15 bounce, 16 rng.
+// State slots (all f64): see SPEC.md. Mine: 12 jump buffer, 13 coyote, 14 previous held, 15 bounce, 16 rng, 17 walked off an edge.
 
 const DT: f64 = 1.0 / 120.0
 const FOOT: f64 = 14.0
@@ -177,6 +177,7 @@ pub fn drip_step(mut state: [f64], held: u32) {
     if state[12] > 0.0 && (state[5] == 1.0 || state[13] > 0.0) {
         state[4] = JUMP_V
         state[5] = 0.0
+        state[17] = 0.0
         state[12] = 0.0
         state[13] = 0.0
         ev += 1.0
@@ -213,14 +214,15 @@ pub fn drip_step(mut state: [f64], held: u32) {
         }
     }
 
-    // wall
+    // wall. The kind ledge is for jumps: without one, a step up of any size is a wall
+    let lift: f64 = if state[17] == 1.0 { 0.0 } else { STEP_UP }
     for i in 0..NP {
         let p: u64 = 32 + 8 * i
-        if state[2] + FOOT > state[p] && state[2] - FOOT < state[p + 1] && state[3] < state[p + 2] - STEP_UP {
+        if state[2] + FOOT > state[p] && state[2] - FOOT < state[p + 1] && state[3] < state[p + 2] - lift {
             state[2] = state[p] - FOOT
         }
     }
-    if state[1] == 1.0 {
+    if state[1] == 1.0 && state[2] > xb {
         state[7] += state[2] - xb
     }
 
@@ -236,6 +238,7 @@ pub fn drip_step(mut state: [f64], held: u32) {
         if !under {
             state[5] = 0.0
             state[13] = COYOTE
+            state[17] = 1.0
         }
     }
     if state[5] == 0.0 {
@@ -253,7 +256,7 @@ pub fn drip_step(mut state: [f64], held: u32) {
             for i in 0..NP {
                 let p: u64 = 32 + 8 * i
                 let top: f64 = state[p + 2]
-                if state[2] + FOOT > state[p] && state[2] - FOOT < state[p + 1] && top - STEP_UP <= state[3] && state[3] <= top && top > best {
+                if state[2] + FOOT > state[p] && state[2] - FOOT < state[p + 1] && top - (if state[17] == 1.0 { 0.0 } else { STEP_UP }) <= state[3] && state[3] <= top && top > best {
                     best = top
                     found = true
                 }
@@ -263,6 +266,7 @@ pub fn drip_step(mut state: [f64], held: u32) {
                 state[4] = 0.0
                 state[5] = 1.0
                 state[15] = 0.0
+                state[17] = 0.0
                 ev += 2.0
             }
         }
@@ -304,6 +308,7 @@ pub fn drip_step(mut state: [f64], held: u32) {
                     state[p + 3] = 2.0
                     state[4] = BOUNCE_V
                     state[15] = 1.0
+                    state[17] = 0.0
                     popped = true
                 } else if bx < 26.0 {
                     if !died {

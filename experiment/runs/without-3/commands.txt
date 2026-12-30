@@ -1,0 +1,8 @@
+Bash  cd . && ls -la && cat SPEC.md && cat src/drip.blood && cat package.blood && cat build.sh test.sh
+Bash  cd . && cat test.mjs
+Write  ./src/drip.blood
+Bash  cd . && ./build.sh
+Bash  cd . && sed -i '' 's/let mut /let /g' src/drip.blood && ./build.sh
+Bash  cd . && sed -i '' -e 's/s\[12\] as u64/s[12].to_u64()/' -e 's/= x as f64/= x.to_f64()/' -e 's/(top as f64)/top.to_f64()/' -e 's/seed as u64/seed.to_u64()/' -e 's/h as f64/h.to_f64()/' -e 's/(n as f64)/n.to_f64()/' -e 's/(s\[7\] \/ 10.0) as i64/(s[7] \/ 10.0).to_i64()/' -e 's/(fl as f64)/fl.to_f64()/' src/drip.blood && grep -n ' as ' src/drip.blood; ./build.sh
+Bash  cd . && sed -i '' -e 's/i32/u64/g' -e 's/return -1/return 99/' -e 's/rnd(s)/rnd(mut s)/g' -e 's/gen(state,/gen(mut state,/' -e 's/gen(s, n,/gen(mut s, n,/' src/drip.blood && grep -n 'rnd(\|gen(\|99' src/drip.blood | head -30; ./build.sh
+Bash  cd . && ./test.sh

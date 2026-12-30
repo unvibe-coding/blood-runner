@@ -1,0 +1,10 @@
+Bash  cd . && ls -la && cat SPEC.md && cat BLOOD-SKILL.md && cat src/drip.blood && cat package.blood && ./guide.sh list
+Bash  cd . && cat build.sh test.sh guide.sh && ./guide.sh language
+Bash  cd . && ./guide.sh ffi && ./guide.sh traps
+Bash  cd . && sed -n 1,140p test.mjs
+Bash  cd . && sed -n 140,330p test.mjs
+Bash  cd . && ./guide.sh overview; ./guide.sh style; ./guide.sh ownership
+Bash  cd . && for t in perf effects testing bytes; do ./guide.sh $t; done | grep -n -i -E "const|sqrt|floor|f64|abs\b|hex|0x|<<|>>|\^|wrap|math|\.to_f|bit" | head -60
+Write  ./src/drip.blood
+Bash  cd . && ./build.sh 2>&1 | head -80
+Bash  cd . && ./test.sh 2>&1 | tail -70
