@@ -1,0 +1,24 @@
+{
+ "name": "python-1",
+ "setup": "python",
+ "result": "48 of 48 checks passed",
+ "builds": 7,
+ "failed_builds": 0,
+ "test_runs": 7,
+ "guide_calls": [],
+ "minutes_to_pass": 3.7,
+ "minutes_last_action": 3.7,
+ "tokens": {
+  "input_tokens": 16,
+  "output_tokens": 30275,
+  "cache_creation_input_tokens": 93490,
+  "cache_read_input_tokens": 570136
+ },
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "tool_calls": 8,
+ "code_lines": 146,
+ "wasm_bytes": null,
+ "suspicious": []
+}
