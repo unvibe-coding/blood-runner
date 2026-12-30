@@ -1,0 +1,378 @@
+namespace drip
+
+const DT: f64 = 0.008333333333333333
+const JUMP_V: f64 = 560.0
+const G_HOLD: f64 = 1200.0
+const G_CUT: f64 = 3600.0
+const G_FALL: f64 = 2200.0
+const MAX_FALL: f64 = 900.0
+const COYOTE: f64 = 0.09
+const BUFFER: f64 = 0.12
+const FOOT: f64 = 14.0
+const BODY_H: f64 = 44.0
+const STEP_UP: f64 = 12.0
+const BUG_H: f64 = 26.0
+const BUG_SPEED: f64 = 30.0
+const BOUNCE_V: f64 = 460.0
+const ITEM_R: f64 = 14.0
+const DEATH_Y: f64 = -120.0
+
+fn mn(a: f64, b: f64) -> f64 {
+    if a < b { a } else { b }
+}
+
+fn mx(a: f64, b: f64) -> f64 {
+    if a > b { a } else { b }
+}
+
+fn ab(a: f64) -> f64 {
+    if a < 0.0 { 0.0 - a } else { a }
+}
+
+fn flr(v: f64) -> f64 {
+    let t = v.to_i64().to_f64()
+    if t > v { t - 1.0 } else { t }
+}
+
+fn sqrt_(a: f64) -> f64 {
+    let x = 1.0
+    if a > 1.0 { x = a }
+    let n = 0
+    while n < 40 {
+        x = 0.5 * (x + a / x)
+        n = n + 1
+    }
+    if a <= 0.0 { 0.0 } else { x }
+}
+
+fn rnd32(mut s: [f64]) -> u64 {
+    let m: u64 = 4294967295
+    let a = (s[12].to_u64() + 1831565813) & m
+    s[12] = a.to_f64()
+    let t = ((a ^ (a >> 15)) * (a | 1)) & m
+    let u = ((t + (((t ^ (t >> 7)) * (t | 61)) & m)) & m) ^ t
+    (u ^ (u >> 14)) & m
+}
+
+fn rnd(mut s: [f64]) -> f64 {
+    rnd32(mut s).to_f64() / 4294967296.0
+}
+
+fn under(s: [f64], i: u64, x: f64) -> bool {
+    let p = 32 + 8 * i
+    x + FOOT > s[p] && x - FOOT < s[p + 1]
+}
+
+// Fills pillar record i (and its 4 items) after a pillar that ends at ax1 with height atop.
+// d: the distance the drop will have at ax1.
+fn make_pillar(mut s: [f64], i: u64, ax1: f64, atop: f64, d: f64, bug_ok: bool) {
+    let k = mn(1.0, d / 30000.0)
+    let v = mn(340.0, 190.0 + d / 200.0)
+    let lo = atop - (40.0 + 50.0 * k)
+    let hi = atop + (30.0 + 30.0 * k)
+    let r1 = rnd(mut s)
+    let top = lo + (hi - lo) * r1
+    if top < 0.0 { top = 0.0 }
+    if top > 140.0 { top = 140.0 }
+    let rise = top - atop
+    let up = JUMP_V / G_HOLD
+    let hh = JUMP_V * JUMP_V / (2.0 * G_HOLD)
+    let air = up + sqrt_(2.0 * (hh - rise) / G_FALL)
+    let reach = v * air
+    let rl = 0.35 + 0.15 * k
+    let rh = 0.55 + 0.20 * k
+    let r2 = rnd(mut s)
+    let gap = reach * (rl + (rh - rl) * r2)
+    let x0 = ax1 + gap
+    let r3 = rnd(mut s)
+    let bug = bug_ok && r3 < 0.25 + 0.35 * k
+    let wl = 1.3 - 0.4 * k
+    let wh = 2.0 - 0.6 * k
+    let r4 = rnd(mut s)
+    let w = v * (wl + (wh - wl) * r4)
+    if bug && w < 1.5 * v + 60.0 { w = 1.5 * v + 60.0 }
+    let x1 = x0 + w
+    let p = 32 + 8 * i
+    s[p] = x0
+    s[p + 1] = x1
+    s[p + 2] = top
+    if bug {
+        let bmin = x0 + 0.6 * v
+        let bmax = x1 - 0.9 * v
+        let r5 = rnd(mut s)
+        let r6 = rnd(mut s)
+        s[p + 3] = 1.0
+        s[p + 4] = bmin + (bmax - bmin) * r5
+        s[p + 5] = if r6 < 0.5 { 1.0 } else { 0.0 - 1.0 }
+        s[p + 6] = bmin
+        s[p + 7] = bmax
+    } else {
+        s[p + 3] = 0.0
+        s[p + 4] = 0.0
+        s[p + 5] = 1.0
+        s[p + 6] = 0.0
+        s[p + 7] = 0.0
+    }
+    let r7 = rnd(mut s)
+    let items = r7 < 0.7
+    let sx = ax1 - (reach - gap) / 2.0
+    let j: u64 = 0
+    while j < 4 {
+        let o = 128 + 12 * i + 3 * j
+        if items {
+            let t = (0.30 + 0.15 * j.to_f64()) * air
+            let h = if t < up { JUMP_V * t - 600.0 * t * t } else { hh - 1100.0 * (t - up) * (t - up) }
+            s[o] = sx + v * t
+            s[o + 1] = atop + h + 22.0
+            s[o + 2] = 1.0
+        } else {
+            s[o] = 0.0
+            s[o + 1] = 0.0
+            s[o + 2] = 0.0
+        }
+        j = j + 1
+    }
+}
+
+@export("drip_init")
+pub fn drip_init(mut state: [f64], seed: u32, wait: u32) {
+    let m: u64 = 4294967295
+    let i: u64 = 0
+    while i < 320 {
+        state[i] = 0.0
+        i = i + 1
+    }
+    let h = seed.to_u64()
+    h = h ^ (h >> 16)
+    h = (h * 2246822507) & m
+    h = h ^ (h >> 13)
+    h = (h * 3266489909) & m
+    h = h ^ (h >> 16)
+    state[12] = h.to_f64()
+    state[1] = if wait == 1 { 0.0 } else { 1.0 }
+    state[5] = 1.0
+    state[6] = 190.0
+    state[32] = 0.0 - 600.0
+    state[33] = if wait == 1 { 700.0 } else { 420.0 }
+    state[34] = 0.0
+    state[37] = 1.0
+    i = 1
+    while i < 12 {
+        let q = 32 + 8 * (i - 1)
+        make_pillar(mut state, i, state[q + 1], state[q + 2], state[q + 1], i >= 3)
+        i = i + 1
+    }
+}
+
+fn step_live(mut s: [f64], held: u32) {
+    let ev = 0.0
+    let dead = false
+    let cause = 0.0
+    s[0] = s[0] + DT
+    let pressed = held == 1 && s[15] == 0.0
+    s[15] = if held == 1 { 1.0 } else { 0.0 }
+    if pressed { s[13] = BUFFER }
+    if s[1] == 0.0 && pressed { s[1] = 1.0 }
+
+    // jump
+    if s[13] > 0.0 && (s[5] == 1.0 || s[14] > 0.0) {
+        s[4] = JUMP_V
+        s[5] = 0.0
+        s[13] = 0.0
+        s[14] = 0.0
+        s[16] = 0.0
+        ev = ev + 1.0
+    }
+
+    // run
+    let speed = mn(340.0, 190.0 + s[7] / 200.0)
+    s[6] = speed
+    let dx = speed * DT
+    let x0 = s[2]
+    if s[1] == 0.0 {
+        let stand: u64 = 99
+        let i: u64 = 0
+        while i < 12 {
+            if under(s, i, x0) && s[34 + 8 * i] == s[3] { stand = i }
+            i = i + 1
+        }
+        i = 0
+        while i < 12 {
+            let p = 32 + 8 * i
+            if i == stand {
+                s[p + 1] = s[p + 1] + dx
+            } else {
+                s[p] = s[p] + dx
+                s[p + 1] = s[p + 1] + dx
+                if s[p + 3] != 0.0 {
+                    s[p + 4] = s[p + 4] + dx
+                    s[p + 6] = s[p + 6] + dx
+                    s[p + 7] = s[p + 7] + dx
+                }
+            }
+            i = i + 1
+        }
+        let j: u64 = 0
+        while j < 48 {
+            let o = 128 + 3 * j
+            if s[o + 2] != 0.0 { s[o] = s[o] + dx }
+            j = j + 1
+        }
+    }
+    s[2] = x0 + dx
+
+    // wall
+    let i: u64 = 0
+    while i < 12 {
+        let p = 32 + 8 * i
+        if s[2] + FOOT > s[p] && s[2] - FOOT < s[p + 1] && s[3] < s[p + 2] - STEP_UP {
+            s[2] = s[p] - FOOT
+        }
+        i = i + 1
+    }
+    if s[1] == 1.0 { s[7] = s[7] + (s[2] - x0) }
+
+    // up and down
+    if s[5] == 1.0 {
+        let on = false
+        i = 0
+        while i < 12 {
+            if s[34 + 8 * i] == s[3] && under(s, i, s[2]) { on = true }
+            i = i + 1
+        }
+        if !on {
+            s[5] = 0.0
+            s[14] = COYOTE
+        }
+    }
+    if s[5] == 0.0 {
+        let g = G_FALL
+        if s[4] > 0.0 {
+            g = if held == 1 || s[16] == 1.0 { G_HOLD } else { G_CUT }
+        }
+        s[4] = mx(s[4] - g * DT, 0.0 - MAX_FALL)
+        s[3] = s[3] + s[4] * DT
+        if s[4] <= 0.0 {
+            let landed = false
+            i = 0
+            while i < 12 {
+                let top = s[34 + 8 * i]
+                if !landed && under(s, i, s[2]) && s[3] >= top - STEP_UP && s[3] <= top {
+                    landed = true
+                    s[3] = top
+                    s[4] = 0.0
+                    s[5] = 1.0
+                    s[16] = 0.0
+                    ev = ev + 2.0
+                }
+                i = i + 1
+            }
+        }
+    }
+
+    // timers
+    s[13] = mx(0.0, s[13] - DT)
+    s[14] = mx(0.0, s[14] - DT)
+
+    // bugs walk
+    i = 0
+    while i < 12 {
+        let p = 32 + 8 * i
+        if s[p + 3] == 1.0 {
+            let bx = s[p + 4] + s[p + 5] * BUG_SPEED * DT
+            if bx >= s[p + 7] {
+                bx = s[p + 7]
+                s[p + 5] = 0.0 - 1.0
+            } else if bx <= s[p + 6] {
+                bx = s[p + 6]
+                s[p + 5] = 1.0
+            }
+            s[p + 4] = bx
+        }
+        i = i + 1
+    }
+
+    // touching a bug
+    let popped = false
+    i = 0
+    while i < 12 {
+        let p = 32 + 8 * i
+        if s[p + 3] == 1.0 {
+            let top = s[p + 2]
+            let dxb = ab(s[2] - s[p + 4])
+            let y = s[3]
+            if y < top + BUG_H && y + BODY_H > top {
+                if s[5] == 0.0 && s[4] < 0.0 && y >= top + BUG_H - 14.0 && dxb < 34.0 {
+                    s[p + 3] = 2.0
+                    s[4] = BOUNCE_V
+                    s[16] = 1.0
+                    if !popped {
+                        popped = true
+                        ev = ev + 8.0
+                    }
+                } else if dxb < 26.0 {
+                    dead = true
+                    cause = 2.0
+                }
+            }
+        }
+        i = i + 1
+    }
+
+    // items
+    let got = false
+    let j: u64 = 0
+    while j < 48 {
+        let o = 128 + 3 * j
+        if s[o + 2] == 1.0 && ab(s[2] - s[o]) < FOOT + ITEM_R && s[3] - ITEM_R < s[o + 1] && s[o + 1] < s[3] + BODY_H + ITEM_R {
+            s[o + 2] = 2.0
+            s[8] = s[8] + 1.0
+            if !got {
+                got = true
+                ev = ev + 4.0
+            }
+        }
+        j = j + 1
+    }
+
+    // falling
+    if s[3] < DEATH_Y && !dead {
+        dead = true
+        cause = 1.0
+    }
+    if dead {
+        s[1] = 2.0
+        s[11] = cause
+        ev = ev + 16.0
+    }
+
+    s[9] = flr(s[7] / 10.0) + 5.0 * s[8]
+    s[10] = ev
+
+    // keep the level going
+    if !dead {
+        i = 0
+        while i < 12 {
+            let p = 32 + 8 * i
+            if s[p + 1] < s[2] - 400.0 {
+                let r: u64 = 0
+                let k: u64 = 0
+                while k < 12 {
+                    if s[33 + 8 * k] > s[33 + 8 * r] { r = k }
+                    k = k + 1
+                }
+                let ax1 = s[33 + 8 * r]
+                make_pillar(mut s, i, ax1, s[34 + 8 * r], s[7] + (ax1 - s[2]), true)
+            }
+            i = i + 1
+        }
+    }
+}
+
+@export("drip_step")
+pub fn drip_step(mut state: [f64], held: u32) {
+    state[10] = 0.0
+    if state[1] != 2.0 {
+        step_live(mut state, held)
+    }
+}

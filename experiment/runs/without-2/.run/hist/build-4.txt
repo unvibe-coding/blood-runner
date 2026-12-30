@@ -1,0 +1,11 @@
+[check] rejected convention_mismatch: `drip.make_pillar` takes argument 1 by `mut`, but this argument is `view`; the callee writes it: write `mut` at the call (drip.drip_init) at src/drip.blood:162:21 (expr 134)
+   --> src/drip.blood:162:21
+    |
+162 |         make_pillar(state, i, state[q + 1], state[q + 2], state[q + 1], i >= 3)
+  hint: write `mut <arg>` at the call site (never `<arg>: mut`); if `<arg>` is a parameter of this function, mark it `mut p: T` in the signature too
+[check] rejected convention_mismatch: `drip.step_live` takes argument 1 by `mut`, but this argument is `view`; the callee writes it: write `mut` at the call (drip.drip_step) at src/drip.blood:376:19 (expr 13)
+   --> src/drip.blood:376:19
+    |
+376 |         step_live(state, held)
+  hint: write `mut <arg>` at the call site (never `<arg>: mut`); if `<arg>` is a parameter of this function, mark it `mut p: T` in the signature too
+error: 2 definition(s) refused

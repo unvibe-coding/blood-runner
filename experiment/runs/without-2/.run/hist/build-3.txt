@@ -1,0 +1,20 @@
+[load] rejected unbound_name: usize (src/drip.blood) at src/drip.blood:61:23
+  --> src/drip.blood:61:23
+   |
+61 | fn under(s: [f64], i: usize, x: f64) -> bool {
+  hint: `usize` is `u64`
+[load] rejected unbound_name: usize (src/drip.blood) at src/drip.blood:68:33
+  --> src/drip.blood:68:33
+   |
+68 | fn make_pillar(mut s: [f64], i: usize, ax1: f64, atop: f64, d: f64, bug_ok: bool) {
+  hint: `usize` is `u64`
+[load] rejected unbound_name: usize (src/drip.blood) at src/drip.blood:140:12
+   --> src/drip.blood:140:12
+    |
+140 |     let i: usize = 0
+  hint: `usize` is `u64`
+[load] rejected unbound_name: usize (src/drip.blood) at src/drip.blood:193:20
+   --> src/drip.blood:193:20
+    |
+193 |         let stand: usize = 99
+  hint: `usize` is `u64`

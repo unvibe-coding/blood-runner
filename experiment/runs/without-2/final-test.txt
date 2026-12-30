@@ -1,0 +1,50 @@
+ok    waiting: starts still, on flat ground, with zero score
+ok    waiting: the ground is endless until the first press
+ok    waiting: items and bugs move along with the ground
+ok    the first press starts the run and jumps
+ok    wait = 0 starts running at once
+ok    long press jumps about 130 high
+ok    short press jumps about 60 high
+ok    press length in between gives a height in between
+ok    a full jump lasts 0.81 s and lands exactly on the ground
+ok    no second jump in the air
+ok    holding the button jumps only once
+ok    a press just before landing still counts
+ok    a press long before landing does not count
+ok    a press just after leaving an edge still counts, a late one does not
+ok    falling into a gap ends the run
+ok    after the end nothing moves
+ok    hitting the side of a higher pillar: stops, slides down, ends
+ok    a pillar only a little too high is forgiven
+ok    jumping up to a higher and down to a lower pillar
+ok    touching a bug from the side ends the run
+ok    how close a bug can be from the side
+ok    what counts as landing on a bug
+ok    falling speed has a limit
+ok    landing on a bug pops it and bounces up
+ok    a popped bug is harmless and stays still
+ok    jumping over a bug is safe
+ok    bugs walk 30 units a second and turn round
+ok    collecting an item: once, +5 score
+ok    two items in one step
+ok    a press in the very first step counts
+ok    after a bounce the next short press is a short jump
+ok    the coyote time gives one jump, not two
+ok    coyote time: 8 steps after the edge yes, 14 no
+ok    item reach: 28 sideways, 14 below the feet, 14 above the head
+ok    old pillars stay until 400 behind
+ok    a bug is 26 high for a rising drop
+ok    it speeds up slowly, up to a limit
+ok    same seed, same presses: exactly the same game
+ok    everything lives in the state: a copied state continues the same
+ok    a copied state continues the same, also when pillars are replaced and on the first press
+ok    different seeds give different levels
+ok    the first 12 pillars follow the level rules (400 seeds)
+ok    new pillars follow the level rules at every difficulty, and there are always 12
+ok    heights vary: up, down, and away from the floor
+ok    the level made for wait = 1 follows the same rules (and the first pillar ends at 700)
+ok    the good jump collects all 4 items
+ok    1,000 seeds: a bot never meets an impossible jump
+ok    a bot survives 2 minutes at rising speed (12 seeds)
+
+48 of 48 checks passed

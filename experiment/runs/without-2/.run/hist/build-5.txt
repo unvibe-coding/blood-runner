@@ -1,0 +1,33 @@
+[check] rejected untyped_literal: type variable ?1 is still open here; its type came from the slot type: annotate that type (drip.sqrt_) at src/drip.blood:40:13 (expr 12)
+  --> src/drip.blood:40:13
+   |
+40 |     let n = 0
+[check] rejected untyped_literal: the literal has no type from its slot: annotate the binding, field, or parameter with a type that fits every operand (drip.sqrt_) at src/drip.blood:41:15 (expr 18)
+  --> src/drip.blood:41:15
+   |
+41 |     while n < 40 {
+[check] rejected untyped_literal: the literal has no type from its slot: annotate the binding, field, or parameter with a type that fits every operand (drip.step_live) at src/drip.blood:184:19 (expr 107)
+   --> src/drip.blood:184:19
+    |
+184 |         ev = ev + 1.0
+[check] rejected untyped_literal: the literal has no type from its slot: annotate the binding, field, or parameter with a type that fits every operand (drip.step_live) at src/drip.blood:266:31 (expr 628)
+   --> src/drip.blood:266:31
+    |
+266 |                     ev = ev + 2.0
+[check] rejected untyped_literal: the literal has no type from its slot: annotate the binding, field, or parameter with a type that fits every operand (drip.step_live) at src/drip.blood:311:35 (expr 879)
+   --> src/drip.blood:311:35
+    |
+311 |                         ev = ev + 8.0
+[check] rejected untyped_literal: the literal has no type from its slot: annotate the binding, field, or parameter with a type that fits every operand (drip.step_live) at src/drip.blood:332:27 (expr 995)
+   --> src/drip.blood:332:27
+    |
+332 |                 ev = ev + 4.0
+[check] rejected type_mismatch: found `?1`; this expression's type is still open — annotate the binding or the argument (drip.step_live) at src/drip.blood:341:9 (expr 1020)
+   --> src/drip.blood:341:9
+    |
+341 |         cause = 1.0
+[check] rejected untyped_literal: the literal has no type from its slot: annotate the binding, field, or parameter with a type that fits every operand (drip.step_live) at src/drip.blood:346:19 (expr 1040)
+   --> src/drip.blood:346:19
+    |
+346 |         ev = ev + 16.0
+error: 2 definition(s) refused

@@ -10,13 +10,13 @@ folder, transcript, name = os.path.abspath(sys.argv[1]), sys.argv[2], sys.argv[3
 python = os.path.exists(folder + "/drip.py"); native = os.path.exists(folder + "/Cargo.toml") or os.path.exists(folder + "/drip.c")
 setup = "python" if python else "native" if native else "with" if os.path.exists(folder + "/guide.sh") else "without"
 
-usage, calls, first, last, seen = {}, [], None, None, {}
+calls, first, last, seen, ids = [], None, None, {}, set()
 for line in open(transcript):
     d = json.loads(line); ts = d.get("timestamp"); first = first or ts; last = ts or last
     m = d.get("message") or {}
     if d.get("type") == "assistant" and m.get("usage"): seen[m["id"]] = (m["usage"], m.get("model"))
     for b in m.get("content") if isinstance(m.get("content"), list) else []:
-        if b.get("type") == "tool_use": calls.append((b["name"], b["input"]))
+        if b.get("type") == "tool_use" and b["id"] not in ids: ids.add(b["id"]); calls.append((b["name"], b["input"]))
 tok = {k: sum(u.get(k) or 0 for u, _ in seen.values()) for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")}
 
 suspicious = []
