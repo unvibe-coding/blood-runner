@@ -770,7 +770,7 @@ function pause() {
   if (phase === 'run') { phase = 'pause'; setHint('tap to go on'); needRender = true; }
 }
 function bindInput() {
-  const stage = document.body, inBtn = e => e.target.closest?.('button');
+  const stage = document.body, inBtn = e => e.target.closest?.('button,a');
   window.addEventListener('pointerdown', e => { if (inBtn(e) || (e.pointerType === 'mouse' && e.button !== 0)) return; ptrs.add(e.pointerId); onPress(); });
   const up = e => { if (ptrs.delete(e.pointerId)) onRelease(); if (!inBtn(e)) ensureAudio(); };
   window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
@@ -789,7 +789,7 @@ function bindInput() {
   window.addEventListener('pagehide', pause);
   document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); actx?.suspend?.().catch(() => {}); } else if (actx && actx.state === 'suspended') actx.resume().catch(() => {}); });
   // buttons: a mouse click must not leave the button holding the space bar
-  for (const b of [el.mute, el.share]) b.addEventListener('click', e => { if (e.detail > 0) b.blur(); });
+  for (const b of [el.mute, el.share, $('by')]) b.addEventListener('click', e => { if (e.detail > 0) b.blur(); });
   el.mute.addEventListener('click', () => { muted = !muted; store.set('drip.mute', muted ? '1' : '0'); if (master) master.gain.value = muted ? 0 : 0.3; showMute(); ensureAudio(); });
   el.share.addEventListener('click', share);
 }

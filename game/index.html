@@ -54,6 +54,11 @@ button:focus-visible{outline:3px solid #fff3ea;outline-offset:3px}
 #share svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 #end footer{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 18px);font-size:11.5px;line-height:1.5;color:rgba(255,185,166,.72);letter-spacing:.01em}
 #end footer b{font-weight:500;color:rgba(255,217,201,.9)}
+/* comes a little later than the rest, so that a player who is still tapping does not open it by accident */
+#by{display:flex;flex-wrap:wrap;justify-content:center;align-content:center;gap:0 .3em;min-height:44px;width:fit-content;margin:0 auto 6px;padding:0 14px;pointer-events:auto;touch-action:manipulation;font-size:15px;line-height:1.35;color:#ffd9c9;text-decoration:none;visibility:hidden;opacity:0}
+#end.on #by{visibility:visible;opacity:1;transition:opacity .3s .8s,visibility 0s .8s}
+#by:focus-visible{outline:3px solid #fff3ea;outline-offset:-3px}
+#end #by b{font-weight:700;color:#fff3ea;text-decoration:underline;text-underline-offset:.2em}
 #fail{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:24px;text-align:center;font-weight:500;font-size:18px;color:#ffe9dc}
 @media (orientation:landscape){#hud{top:calc(env(safe-area-inset-top) + 4vh)}body.wait #hud{right:40vw}}
 @media (orientation:landscape) and (max-height:520px){
@@ -70,7 +75,7 @@ button:focus-visible{outline:3px solid #fff3ea;outline-offset:3px}
 </head>
 <body class="booting">
 <canvas id="c" aria-label="Blood Runner game"></canvas>
-<div id="hud" aria-live="off"><h1 id="name">Blood Runner<small>a fan game, made in Blood</small></h1><div id="score">0</div><div id="best"></div></div>
+<div id="hud" aria-live="off"><h1 id="name">Blood Runner<small>a fan game, rules written in Blood</small></h1><div id="score">0</div><div id="best"></div></div>
 <div id="hint"><span id="hintText">tap to jump</span></div>
 <button id="mute" type="button" aria-label="Mute sound" aria-pressed="false">
  <svg viewBox="0 0 24 24" class="on" aria-hidden="true"><path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z"/><path d="M15.6 9.2a4 4 0 0 1 0 5.6M18.2 6.8a7.6 7.6 0 0 1 0 10.4"/></svg>
@@ -82,7 +87,7 @@ button:focus-visible{outline:3px solid #fff3ea;outline-offset:3px}
   <div class="col"><div id="again"><span>tap to run again</span></div>
   <button id="share" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3.5M7.6 7.6 12 3.2l4.4 4.4M5 12.5V19a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-6.5"/></svg><span id="shareText">share</span></button></div>
  </div>
- <footer>Game rules written in Blood by AI agents<br><b>@unvibe_coding</b></footer>
+ <footer><a id="by" href="https://brixus365.com/?utm_source=blood-runner&amp;utm_medium=game" target="_blank" rel="noopener"><span>Made by <b>Brixus365</b>:</span><span>the next generation tool for marketers</span></a>Game rules written in Blood by AI agents<br><b>@unvibe_coding</b></footer>
 </section>
 <p id="fail">Could not load the game. Reload the page.</p>
 <script type="module" src="drip.js"></script>
