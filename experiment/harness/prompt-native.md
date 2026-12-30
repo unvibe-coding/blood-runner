@@ -5,7 +5,7 @@ Write a small program in LANGUAGE (standard library only). Your folder is FOLDER
 - `./build.sh`: the only way to compile.
 - `./test.sh`: runs the 48 checks in `test.mjs` against your build. `./test.sh some words` runs only the checks whose name contains those words.
 
-Goal: all checks pass, with straightforward code that is reasonably fast. Limit: 40 builds or 45 minutes, whichever comes first; the script keeps count and refuses after that. When all checks pass, or the limit is reached, stop.
+Goal: all checks pass. Limit: 40 builds or 45 minutes, whichever comes first; both scripts keep count and refuse after that. Use the builds wisely: write the whole program, build, fix what the compiler says. When all checks pass, or the limit is reached, stop.
 
 Rules, these matter because this is a controlled comparison:
 - Work only inside your folder. Do not read any file outside it, and do not look into `.run`. No web.
