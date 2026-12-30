@@ -21,7 +21,7 @@ Jump with space, arrow up, a click or a tap. Hold for a higher jump. M mutes the
 **Web**, nothing to build (needs Python 3):
 
 ```
-git clone https://github.com/amitection/blood-runner.git
+git clone https://github.com/unvibe-coding/blood-runner.git
 cd blood-runner
 python3 -m http.server -d game 8080
 ```
