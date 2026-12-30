@@ -1,0 +1,253 @@
+namespace bloodrunner
+
+// One picture of the near world: pillars with their wet caps, the drops between them, items, bugs, the effects, the drop himself.
+// World units, x right, y drawn as -y; the canvas is at the page's numbers.
+
+const GAP_DEPTH: f64 = 300.0
+
+// where the drop is drawn this frame (with the ledge-climb offset)
+@derive(Copy) pub struct Pose { ix: f64, iy: f64, dy: f64 }
+
+// Sets up the camera for this frame (zoom with speed, follow the jump) and moves the far world. Returns the pose.
+pub fn Game.camera(mut g: Game, alpha: f64, dt: f64) -> Pose needs { Mac } {
+    let ix = li(g.prev[2], g.s[2], alpha)
+    let iy = li(g.prev[3], g.s[3], alpha)
+    let dy = iy + li(g.yo_p, g.yo, alpha)
+    let vw_to = clampf(360.0 + (g.s[6] - 180.0) * 60.0 / 160.0, 360.0, 420.0)
+    g.v.vw += (vw_to - g.v.vw) * (1.0 - (0.0 - dt * 0.6).exp())
+    g.v.scale = minf(g.v.w / g.v.vw, g.v.h / 400.0)
+    g.v.cam_y += (clampf(dy * 0.5, 0.0, 90.0) - g.v.cam_y) * (1.0 - (0.0 - dt * 3.0).exp())
+    Pose { ix: ix, iy: iy, dy: dy }
+}
+
+// The pieces of the start pillar are fixed to the world, then an end piece.
+priv fn start_cap(g: Game, c: Id, x0: f64, x1: f64, top: f64, vl: f64, vr: f64) needs { Mac } {
+    let sc = g.sc
+    if g.caps.pieces is .Some(pc) {
+        let d = pc.d
+        let y = 0.0 - top - CM
+        let hh = pc.sh / d
+        let e = x1 - EW
+        let from = maxf(x0, vl - PW)
+        let k0 = (from / PW).floor().to_i64()
+        let k1 = (e / PW).floor().to_i64()
+        let k = k0
+        while k < k1 {
+            let kk = k.to_u64() & 4294967295
+            let id = (((kk * 2654435761) & 4294967295) >> 13) % NV
+            let sx = (id.to_f64() * pc.cell + PAD - 0.3) * d
+            let dx = k.to_f64() * PW - 0.3
+            Mac.save(c)
+            Mac.clip_rect(c, rect(dx, y, PW + 0.6, hh))
+            draw_img(c, pc.strip, dx - sx / d, y, pc.sw / d, hh)
+            Mac.restore(c)
+            k += 1
+        }
+        let fx = k1.to_f64() * PW // flat filler up to the end piece
+        if e > fx {
+            Mac.save(c)
+            Mac.clip_rect(c, rect(fx - 0.3, y, e - fx + 0.6, hh))
+            draw_img(c, pc.strip, fx - 0.3 - PAD, y, pc.sw / d, hh)
+            Mac.restore(c)
+        }
+        draw_img(c, pc.end, e - CM, y, pc.ew / d, pc.eh / d)
+    } else {
+        let a = maxf(x0, vl - 20.0)
+        let b = minf(x1, vr + 20.0)
+        fill_color(c, hex(0xe8263c))
+        fill_rr(c, a, 0.0 - top, b - a, CT, CR)
+    }
+}
+
+// Places the pillars, their caps and the dark between them (layers: the GPU draws them from images made once), works out how far
+// the nearest wall is and which ground he is over. Fills `g.vis`: for each slot whether it is on screen, then x0, x1, top.
+priv fn Game.pillars(mut g: Game, pose: Pose, alpha: f64) needs { Mac } {
+    let v = g.v
+    let sc = v.scale
+    let ix = pose.ix
+    let iy = pose.iy
+    let vl = ix - (v.px + 60.0) / sc
+    let vr = ix + (v.w - v.px + 60.0) / sc
+    let sx = v.px - ix * sc // screen x of world x = 0
+    let sy = v.base_y + v.cam_y * sc // screen y of world y = 0 (y grows upward in the world)
+    let under = std.f64.NAN
+    g.mlim = 99.0
+    let ord: Vec<u64> = []
+    for i in 0..SLOTS {
+        let p: u64 = 32 + 8 * i
+        let x0 = li(g.prev[p], g.s[p], alpha)
+        let x1 = li(g.prev[p + 1], g.s[p + 1], alpha)
+        let top = g.s[p + 2]
+        g.vx0[i] = x0
+        g.vx1[i] = x1
+        g.vtop[i] = top
+        g.vis[i] = x1 - x0 >= 1.0 && x1 >= vl && x0 <= vr
+        if x1 - x0 < 1.0 { continue }
+        // below this he would hit the side (after running off an edge: below the top itself)
+        let lim = top - (if g.kind { STEP_UP - 2.0 } else { 0.0 })
+        if x0 > ix - 20.0 && iy < lim {
+            let w = clampf((lim - iy) / (if g.kind { 8.0 } else { 2.0 }), 0.0, 1.0)
+            g.mlim = minf(g.mlim, x0 - ix + (1.0 - w) * 80.0)
+        }
+        if !g.vis[i] { continue }
+        if ix + 14.0 > x0 && ix - 14.0 < x1 && top <= iy + 1.0 && !(top < under) { under = top }
+        let at = ord.len()
+        ord.push(i)
+        while at > 0 && g.vx0[ord[at - 1]] > x0 {
+            ord[at] = ord[at - 1]
+            ord[at - 1] = i
+            at -= 1
+        }
+    }
+    if under == under { g.last_under = under } // (NaN when nothing is under him)
+    g.under = under
+    // his shadow on the ground and the light round him
+    let gl = g.sc.sp.glow
+    let sh = g.sc.sp.shadow
+    let alive = g.s[1] != 2.0
+    Mac.l_hidden(g.sc.glow_l, !alive)
+    Mac.l_hidden(g.sc.shadow_l, !alive || under != under)
+    if alive {
+        at(g.sc.glow_l, v.px - gl.ox * sc, sy - (pose.dy + 26.0 + gl.oy) * sc, gl.w * sc, gl.h * sc, v.h)
+        if under == under {
+            Mac.l_opacity(g.sc.shadow_l, ((1.0 - clampf((iy - under) / 60.0, 0.0, 1.0)) * 0.9).to_f32())
+            at(g.sc.shadow_l, sx + (ix + 2.0 - sh.ox) * sc, sy - (under + 0.5 + sh.oy) * sc, sh.w * sc, sh.h * sc, v.h)
+        }
+    }
+    // the gap between two pillars is a drop: dark at once, darker further down
+    let n = ord.len()
+    for k in 0..(SLOTS - 1) {
+        let l = g.sc.gap_l[k]
+        if k + 1 < n {
+            let a = g.vx1[ord[k]] - 1.5
+            let b = g.vx0[ord[k + 1]] + 1.5
+            if b - a >= 4.0 {
+                let t = minf(g.vtop[ord[k]], g.vtop[ord[k + 1]])
+                at(l, sx + a * sc, sy - t * sc, (b - a) * sc, TALL * sc, v.h)
+                Mac.l_hidden(l, false)
+                continue
+            }
+        }
+        Mac.l_hidden(l, true)
+    }
+    for i in 0..SLOTS {
+        let bl = g.sc.body_l[i]
+        let cl = g.sc.cap_l[i]
+        if !g.vis[i] {
+            Mac.l_hidden(bl, true)
+            Mac.l_hidden(cl, true)
+            continue
+        }
+        let x0 = g.vx0[i]
+        let x1 = g.vx1[i]
+        let top = g.vtop[i]
+        let a = maxf(x0, vl - 20.0)
+        let b = minf(x1, vr + 20.0)
+        at(bl, sx + a * sc, sy - top * sc, (b - a) * sc, TALL * sc, v.h)
+        Mac.l_hidden(bl, false)
+        let rw = (x1 - x0 + 0.5).floor().to_i64()
+        if x1 - x0 <= 900.0 && g.caps.ready(i, rw) {
+            let k = g.caps.caps[i]
+            if g.sc.cap_ver[i] != k.ver {
+                g.sc.cap_ver[i] = k.ver
+                Mac.l_contents(cl, k.img)
+            }
+            at(cl, sx + (x0 - CM) * sc, sy - (top + CM) * sc, k.pw / k.d * sc, k.ph / k.d * sc, v.h)
+            Mac.l_hidden(cl, false)
+        } else {
+            Mac.l_hidden(cl, true)
+        }
+    }
+}
+
+// Draws the near world and gives it to its layer. `pose` came from `camera`.
+pub fn Game.draw_world(mut g: Game, pose: Pose, alpha: f64, dt: f64) needs { Mac } {
+    let t0 = Mac.now()
+    let v = g.v
+    g.pillars(pose, alpha)
+    t0 = g.lap(4, t0)
+    let c = g.sc.begin()
+    let ix = pose.ix
+    let iy = pose.iy
+    let dy = pose.dy
+    let sc = v.scale
+    t0 = g.lap(10, t0)
+    Mac.save(c)
+    Mac.translate(c, v.dpr * (v.px - ix * sc), v.dpr * (v.base_y + v.cam_y * sc))
+    Mac.scale(c, v.dpr * sc, v.dpr * sc)
+    let vl = ix - (v.px + 60.0) / sc
+    let vr = ix + (v.w - v.px + 60.0) / sc
+    let under = g.under
+    // the start pillar's cap is not a layer: it is made of pieces fixed to the world
+    for i in 0..SLOTS {
+        if g.vis[i] && g.vx1[i] - g.vx0[i] > 900.0 { start_cap(g, c, g.vx0[i], g.vx1[i], g.vtop[i], vl, vr) }
+    }
+    for q in g.fx.grow {
+        if g.vis[q.i] {
+            let dw = q.w - (g.vx1[q.i] - g.vx0[q.i])
+            if (if dw < 0.0 { 0.0 - dw } else { dw }) < 1.5 { draw_grow(c, q, g.vx0[q.i], g.vtop[q.i]) }
+        }
+    }
+    // the wet streak the wall hit left on the pillar's side
+    if g.fx.wall.has {
+        for i in 0..SLOTS {
+            let p: u64 = 32 + 8 * i
+            let dx = g.s[p] - g.fx.wall.x
+            if (if dx < 0.0 { 0.0 - dx } else { dx }) > 0.5 { continue }
+            let xw = g.fx.wall.x + 2.6
+            let a = 0.0 - minf(g.fx.wall.y0, g.s[p + 2] - 4.0)
+            let b = 0.0 - g.fx.wall.y1
+            fill_color(c, hex(0xe0102f))
+            Mac.begin_path(c)
+            limb_path(c, xw, a, 3.9, xw, maxf(b, a + 0.1), 2.5)
+            Mac.fill_path(c)
+            fill_color(c, rgba(255.0, 150.0, 140.0, 0.5))
+            fill_box(c, xw - 2.0, a + 1.0, 1.1, maxf(0.0, b - a - 4.0))
+        }
+    }
+    // items, bugs
+    let ia = if g.phase == .Dead { clampf(1.0 - (g.clock - g.dead_at) / 0.28, 0.0, 1.0) } else { 1.0 } // behind the end screen there are no items to shine through
+    if ia > 0.0 {
+        for j in 0..48 {
+            let q: u64 = 128 + 3 * j
+            if g.s[q + 2] != 1.0 { continue }
+            let x = li(g.prev[q], g.s[q], alpha)
+            let y = li(g.prev[q + 1], g.s[q + 1], alpha)
+            if x < vl || x > vr { continue }
+            put(c, g.sc.sp.token, x, 0.0 - (y + (g.anim * 3.2 + j.to_f64() * 1.7).sin() * 2.4), ia)
+        }
+    }
+    for i in 0..SLOTS {
+        let p: u64 = 32 + 8 * i
+        if g.s[p + 3] != 1.0 { continue }
+        let bx = li(g.prev[p + 4], g.s[p + 4], alpha)
+        if bx < vl - 30.0 || bx > vr + 30.0 { continue }
+        draw_bug(c, bx, g.s[p + 2], g.s[p + 5], g.anim, 1.0, 1.0, 0.0, i.to_f64() * 1.3)
+    }
+    for b in g.fx.bugs {
+        if b.on {
+            let q = if b.t < 0.14 { b.t / 0.14 } else { 1.0 }
+            draw_bug(c, b.x, b.y, b.dir, g.anim, 1.0 + 0.3 * q, 1.0 - 0.76 * q, b.rot, 0.0)
+        }
+    }
+    t0 = g.lap(5, t0)
+    g.fx.draw(c, g.sc.sp, false)
+    // the mascot
+    if g.s[1] != 2.0 {
+        g.fx.draw_trail(c, g.s, ix, dy, g.s[5] == 1.0, dt, g.mas.wl, g.anim)
+        draw_mascot(c, g.mas, g.sc.paints, g.s, ix, dy, g.mlim, g.anim, true)
+    }
+    if g.fx.hat.on {
+        let h = g.fx.hat
+        Mac.save(c)
+        Mac.translate(c, h.x, 0.0 - h.y)
+        Mac.rotate(c, h.rot)
+        draw_hat(c, g.sc.paints, HAT_TIP_X, HAT_TIP_Y + (if h.rest { 0.0 } else { -4.0 + (h.t * 9.0).sin() * 3.0 }))
+        Mac.restore(c)
+    }
+    g.fx.draw(c, g.sc.sp, true)
+    Mac.restore(c)
+    t0 = g.lap(6, t0)
+    g.sc.present()
+    t0 = g.lap(7, t0)
+}

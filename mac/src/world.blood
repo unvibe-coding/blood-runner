@@ -1,0 +1,547 @@
+namespace bloodrunner
+
+// The game around the rules: what the drop does with the events the rules report, the state of play (waiting, running, paused,
+// dead), the button, the hints. No rule, physics, score or level logic lives here; that is all in `drip`.
+
+const HOLD: str = "hold to jump higher"
+const TAP_JUMP: str = "press space to jump"
+const TAP_GO_ON: str = "press space to go on"
+const RESTART_DELAY: f64 = 0.35 // the end screen comes this long after the end; a press before it does nothing
+const END_FADE: f64 = 0.28
+const LIFT_KEEP: f64 = 0.7788007830714049 // exp(-STEP / 0.03): the ledge lift is gone after about 90 ms
+
+@derive(Copy, Eq) pub enum Phase { Wait, Run, Pause, Dead }
+
+pub struct Game {
+    v: View
+    sc: Scene
+    caps: Caps
+    fx: Fx
+    mas: Mas
+    hud: Hud
+    fonts: Fonts
+    // the rules' state, this step and the one before
+    s: Vec<f64>
+    prev: Vec<f64>
+    phase: Phase
+    seed: u64
+    best: u64
+    keep: bool // whether the best score is read from and written to the saved settings
+    clock: f64 // seconds: the real one, or the fixed one when making pictures
+    anim: f64
+    acc: f64
+    // the button
+    pend: bool
+    suppress: bool
+    down_ptr: bool
+    down_space: bool
+    down_up: bool
+    held_at: f64
+    // the end
+    dead_at: f64
+    end_at: f64
+    end_score: u64
+    end_new: bool
+    end_prev: u64
+    // looks
+    shake: f64
+    kind: bool // he jumped or bounced since his last landing, so a ledge up to STEP_UP higher still helps him
+    yo: f64 // drawn height offset while he scrambles up a ledge (this step, the step before)
+    yo_p: f64
+    mlim: f64 // distance to a wall on his right
+    under: f64
+    vis: Vec<bool> // per pillar slot: on screen, and where (see `pillars`)
+    vx0: Vec<f64>
+    vx1: Vec<f64>
+    vtop: Vec<f64>
+    last_under: f64
+    hint_y: f64
+    last_run_x: f64
+    last_score: i64
+    streak: u64
+    streak_at: f64
+    // the hints
+    h2_shown: bool
+    h2_at: f64
+    h2_learned: bool
+    hint_on: bool
+    hold_on: bool
+    muted: bool
+    rm: bool
+    need_render: bool
+    quit: bool
+    prof: Vec<f64> // seconds spent in each part of the frame, for --bench
+    mute_hit: bool // a press that began on the sound button
+}
+
+pub fn Game.new(root: Id, v: View, keep: bool, seed: u64, shared: bool) -> Game needs { Mac, std.Unsafe } {
+    let fonts = Fonts.load()
+    let sc = Scene.new(root, v)
+    sc.add_pillars(v)
+    if shared { sc.add_surfaces(v) }
+    sc.sp.plus = .Some(plus_sprite(fonts, sc.cs, minf(v.dpr * v.scale0, 4.0) * 1.15))
+    let hud = Hud.new(fonts, sc.cs, root, v)
+    let caps = Caps.new(sc.cs)
+    caps.build_pieces(sc.cs, minf(v.dpr * v.scale0, 4.0))
+    Game {
+        v: v, sc: sc, caps: caps, fx: Fx.new(seed), mas: Mas.new(), hud: hud, fonts: fonts,
+        s: Vec.filled(320, 0.0), prev: Vec.filled(320, 0.0),
+        phase: .Wait, seed: 1, best: 0, keep: keep, clock: 0.0, anim: 0.0, acc: 0.0,
+        pend: false, suppress: false, down_ptr: false, down_space: false, down_up: false, held_at: 0.0,
+        dead_at: 0.0, end_at: -1.0, end_score: 0, end_new: false, end_prev: 0,
+        shake: 0.0, kind: false, yo: 0.0, yo_p: 0.0, mlim: 99.0, under: std.f64.NAN, vis: Vec.filled(12, false), vx0: Vec.filled(12, 0.0), vx1: Vec.filled(12, 0.0), vtop: Vec.filled(12, 0.0), last_under: 0.0, hint_y: 0.0,
+        last_run_x: 0.0, last_score: -1, streak: 0, streak_at: 0.0,
+        h2_shown: false, h2_at: 0.0, h2_learned: false, hint_on: true, hold_on: false,
+        muted: false, rm: false, need_render: true, quit: false, mute_hit: false, prof: Vec.filled(16, 0.0),
+    }
+}
+
+// Adds the time since `t0` to part `i` of the profile; returns the time now.
+pub fn Game.lap(mut g: Game, i: u64, t0: f64) -> f64 needs { Mac } {
+    let n = Mac.now()
+    g.prof[i] += n - t0
+    n
+}
+
+pub fn Game.is_held(g: Game) -> bool {
+    g.down_ptr || g.down_space || g.down_up
+}
+
+pub fn Game.set_hint(mut g: Game, t: str) needs { Mac } {
+    g.hold_on = t == HOLD
+    g.hint_on = t.len() > 0
+    if t.len() > 0 { g.hint_y = 0.0 }
+    g.hud.set_hint(g.fonts, t)
+}
+
+pub fn Game.set_score(mut g: Game, n: i64) needs { Mac } {
+    if n != g.last_score {
+        g.last_score = n
+        g.hud.set_score(g.fonts, fmt_num(n.to_u64()))
+    }
+}
+
+pub fn Game.show_best(mut g: Game) needs { Mac } {
+    g.hud.set_best(g.fonts, if g.best > 0 { "best ${fmt_num(g.best)}" } else { "" })
+}
+
+// 1234567 -> "1,234,567"
+pub fn fmt_num(n: u64) -> str {
+    let digits = "$n"
+    let out = ""
+    let len = digits.len()
+    for i in 0..len {
+        if i > 0 && (len - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..(i + 1)])
+    }
+    out
+}
+
+pub fn Game.set_rm(mut g: Game, rm: bool) {
+    g.rm = rm
+    g.fx.rm = rm
+}
+
+// ---- a new run
+
+pub fn Game.start(mut g: Game, seed: u64, wait: bool) needs { Mac } {
+    g.end_at = -1.0
+    g.seed = seed & 4294967295
+    Mac.drip_init(mut g.s, g.seed.to_u32(), if wait { 1 } else { 0 })
+    for i in 0..320 { g.prev[i] = g.s[i] }
+    // everything the effects remember
+    g.fx.reset()
+    g.mas.reset()
+    g.yo = 0.0
+    g.yo_p = 0.0
+    g.mlim = 99.0
+    g.kind = false
+    g.shake = 0.0
+    g.v.cam_y = 0.0
+    g.v.vw = 360.0
+    g.streak = 0
+    g.phase = if wait { Phase.Wait } else { Phase.Run }
+    g.acc = 0.0
+    g.pend = false
+    g.last_run_x = g.s[2]
+    g.last_score = -1
+    g.set_score(0)
+    g.show_best()
+    g.hud.set_mode(wait, false)
+    g.h2_shown = false
+    g.set_hint(if wait { TAP_JUMP } else { "" })
+    g.need_render = true
+}
+
+pub fn Game.die(mut g: Game) needs { Mac } {
+    g.phase = .Dead
+    g.dead_at = g.clock
+    g.hud.set_mode(false, true)
+    g.set_hint("")
+    let sc = g.s[9].floor().to_u64()
+    let is_new = sc > g.best && sc > 0
+    let prev_best = g.best
+    if sc > g.best {
+        g.best = sc
+        if g.keep { save_best(sc) }
+    }
+    g.end_at = g.clock + RESTART_DELAY
+    g.end_score = sc
+    g.end_new = is_new
+    g.end_prev = prev_best
+    let x = g.s[2]
+    let y = g.s[3] + 22.0
+    for i in 0..g.fx.few(32) {
+        let a = g.fx.rnd(0.0, 1.0) * TAU
+        let sp = g.fx.rnd(110.0, 520.0) * (if i < 8 { 0.55 } else { 1.0 })
+        let px = x + g.fx.rnd(-7.0, 7.0)
+        let py = y + g.fx.rnd(-9.0, 9.0)
+        let life = g.fx.rnd(1.7, 2.6)
+        let size = if i < 8 { g.fx.rnd(5.5, 8.5) } else { g.fx.rnd(2.6, 6.2) }
+        g.fx.spawn(D_DROP, px, py, a.cos() * sp, a.sin().abs() * sp * 0.8 + 110.0, life, size, 0, 1500.0, 2, 0.0)
+    }
+    for _i in 0..g.fx.few(10) {
+        let a = g.fx.rnd(0.0, 1.0) * TAU
+        let sp = g.fx.rnd(60.0, 220.0)
+        let life = g.fx.rnd(0.4, 0.8)
+        let size = g.fx.rnd(1.2, 2.6)
+        g.fx.spawn(D_DOT, x, y, a.cos() * sp, a.sin() * sp + 60.0, life, size, 0, 900.0, 0, 0.0)
+    }
+    g.fx.spawn(D_RING, x, y, 0.0, 0.0, 0.5, 52.0, 3, 900.0, 0, 0.0)
+    g.fx.spawn(D_RING, x, y, 0.0, 0.0, 0.34, 30.0, 4, 900.0, 0, 0.0)
+    g.fx.spawn(D_FLASH, x, y, 0.0, 0.0, 0.32, 48.0, 0, 900.0, 0, 0.0)
+    g.fx.hat = Hat { on: true, rest: false, x: x + 2.0, y: g.s[3] + 56.0, vx: g.fx.rnd(10.0, 40.0), vy: 150.0, rot: 0.3, vr: 0.0, t: 0.0 }
+    g.shake = if g.rm { 0.0 } else { 6.0 }
+    g.sfx_burst()
+}
+
+// ---- what happened in the last step
+
+pub fn Game.on_events(mut g: Game, ev: u64) needs { Mac } {
+    let x = g.s[2]
+    let y = g.s[3]
+    if g.s[5] == 1.0 { g.kind = false }
+    if (ev & 9) != 0 { g.kind = true }
+    if (ev & 1) != 0 {
+        g.sfx_jump()
+        if !g.rm || g.fx.rnd(0.0, 1.0) < 0.5 {
+            for _i in 0..g.fx.few(4) {
+                let px = x + g.fx.rnd(-8.0, 8.0)
+                let vx = g.fx.rnd(-60.0, 60.0)
+                let vy = g.fx.rnd(40.0, 110.0)
+                let life = g.fx.rnd(0.35, 0.55)
+                let size = g.fx.rnd(1.1, 2.1)
+                g.fx.spawn(D_DROP, px, y + 2.0, vx, vy, life, size, 0, 800.0, 1, 0.0)
+            }
+        }
+        g.mas.sq = -0.1
+        g.mas.sqv = 0.0
+    }
+    if (ev & 2) != 0 {
+        let fs = 0.0 - g.prev[4]
+        let st = clampf((fs - 150.0) / 600.0, 0.0, 1.0)
+        g.mas.sq = 0.05 + 0.16 * st
+        g.mas.sqv = 0.0
+        g.mas.hvy += 35.0 + 130.0 * st
+        g.fx.t_len = minf(g.fx.t_len, 26.0)
+        if st > 0.05 {
+            let n = g.fx.few(5 + (11.0 * st).round().to_u64())
+            for i in 0..n {
+                let sgn = if (i & 1) == 1 { 1.0 } else { -1.0 }
+                let a = sgn * g.fx.rnd(0.12, 0.95)
+                let sp = g.fx.rnd(90.0, 150.0 + 250.0 * st)
+                let px = x + (if a > 0.0 { 8.0 } else { -8.0 }) + g.fx.rnd(-5.0, 5.0)
+                let life = g.fx.rnd(0.5, 0.8)
+                let size = g.fx.rnd(1.4, 2.4 + 2.4 * st)
+                g.fx.spawn(D_DROP, px, y + 1.0, a.cos() * sp * 1.15, a.sin().abs() * sp * 0.9 + 30.0, life, size, 0, 1100.0, 1, 0.0)
+            }
+            for _i in 0..g.fx.few(3) {
+                let px = x + g.fx.rnd(-14.0, 14.0)
+                let life = g.fx.rnd(0.6, 1.0)
+                let size = g.fx.rnd(1.2, 2.4)
+                g.fx.spawn(D_STAIN, px, y, 0.0, 0.0, life, size, 0, 900.0, 0, 0.0)
+            }
+        }
+        if st > 0.55 { g.shake = maxf(g.shake, if g.rm { 0.0 } else { 1.2 + 2.2 * st }) }
+        g.sfx_land(st)
+    }
+    if (ev & 4) != 0 {
+        for j in 0..48 {
+            let q: u64 = 128 + 3 * j
+            if g.prev[q + 2] != 1.0 || g.s[q + 2] != 2.0 { continue }
+            let ix = g.s[q]
+            let iy = g.s[q + 1]
+            g.streak = if g.clock - g.streak_at < 1.5 { g.streak + 1 } else { 0 }
+            g.streak_at = g.clock
+            g.sfx_collect(g.streak)
+            g.fx.spawn(D_RING, ix, iy, 0.0, 0.0, 0.42, 26.0, 4, 900.0, 0, 0.0)
+            g.fx.spawn(D_FLASH, ix, iy, 0.0, 0.0, 0.26, 22.0, 0, 900.0, 0, 0.0)
+            // rises from the item, clear of his face
+            g.fx.spawn(D_TEXT, ix, maxf(iy + 14.0, g.s[3] + 66.0), 0.0, if g.rm { 0.0 } else { 42.0 }, 0.55, 1.0, 0, 0.0, 0, 0.0)
+            for _i in 0..g.fx.few(4) {
+                let a = g.fx.rnd(0.0, 1.0) * TAU
+                let life = g.fx.rnd(0.3, 0.44)
+                let size = g.fx.rnd(3.0, 4.6)
+                g.fx.spawn(D_SPARK, ix + a.cos() * 12.0, iy + a.sin() * 12.0, a.cos() * 110.0, a.sin() * 110.0, life, size, 4, 900.0, 0, 0.0)
+            }
+            g.hud.pulse_score(g.clock)
+        }
+    }
+    if (ev & 8) != 0 {
+        for i in 0..12 {
+            let p: u64 = 32 + 8 * i
+            if g.prev[p + 3] != 1.0 || g.s[p + 3] != 2.0 { continue }
+            let bx = g.s[p + 4]
+            let top = g.s[p + 2]
+            let dir = g.s[p + 5]
+            g.fx.tc = 0 // the bounce cuts the ribbon, so it cannot fold into a V
+            g.fx.t_len = minf(g.fx.t_len, 24.0)
+            g.mas.happy = 0.45
+            g.sfx_pop()
+            g.shake = maxf(g.shake, if g.rm { 0.0 } else { 1.2 })
+            let slot = g.fx.bug_slot()
+            let vx = dir * 40.0 + g.fx.rnd(-30.0, 30.0)
+            let vr = dir * g.fx.rnd(2.0, 5.0)
+            g.fx.bugs[slot] = BugFall { on: true, x: bx, y: top, vx: vx, vy: 140.0, rot: 0.0, vr: vr, t: 0.0, dir: dir }
+            g.fx.spawn(D_RING, bx, top + 10.0, 0.0, 0.0, 0.35, 30.0, 3, 900.0, 0, 0.0)
+            for _k in 0..g.fx.few(8) {
+                let a = g.fx.rnd(0.2, PI - 0.2)
+                let sp = g.fx.rnd(90.0, 300.0)
+                let life = g.fx.rnd(0.55, 0.9)
+                let size = g.fx.rnd(1.4, 2.8)
+                let vr2 = g.fx.rnd(-12.0, 12.0)
+                g.fx.spawn(D_BIT, bx, top + 8.0, a.cos() * sp, a.sin() * sp, life, size, 2, 1100.0, 1, vr2)
+            }
+            for _k in 0..g.fx.few(7) {
+                let a = g.fx.rnd(0.2, PI - 0.2)
+                let sp = g.fx.rnd(90.0, 280.0)
+                let life = g.fx.rnd(0.5, 0.8)
+                let size = g.fx.rnd(1.8, 3.6)
+                g.fx.spawn(D_DROP, bx, top + 8.0, a.cos() * sp, a.sin() * sp, life, size, 0, 1100.0, 1, 0.0)
+            }
+        }
+    }
+    if (ev & 16) != 0 { g.die() }
+}
+
+// ---- the rules, step by step
+
+pub fn Game.run_steps(mut g: Game, dt: f64) needs { Mac } {
+    g.acc += minf(dt, 0.1)
+    while g.acc >= STEP && g.phase != .Dead {
+        for i in 0..320 { g.prev[i] = g.s[i] }
+        g.yo_p = g.yo
+        let h: u32 = if !g.suppress && (g.is_held() || g.pend) { 1 } else { 0 }
+        g.pend = false
+        Mac.drip_step(mut g.s, h)
+        g.yo *= LIFT_KEEP
+        let dy = g.s[3] - g.prev[3]
+        // the rules lift him onto a low ledge in one step: draw him climbing it
+        if g.s[5] == 1.0 && g.s[1] == 1.0 && dy > 1.0 { g.yo = maxf(0.0 - STEP_UP - 8.0, g.yo - dy) }
+        if g.s[1] == 1.0 && g.phase == .Wait {
+            g.phase = .Run
+            g.hud.set_mode(false, false)
+            g.set_hint("")
+        }
+        let ev = g.s[10].to_u64()
+        // after the first jump: the second hint
+        if g.phase == .Run && (ev & 1) != 0 && !g.h2_shown && !g.h2_learned && g.best < 150 {
+            g.h2_shown = true
+            g.h2_at = g.clock
+            g.set_hint(HOLD)
+        }
+        g.fx.trail_push(g.s[2], g.s[3] + g.yo)
+        g.on_events(ev)
+        g.acc -= STEP
+    }
+    if g.phase == .Dead { g.acc = 0.0 }
+}
+
+// the pillar caps that are missing: at most one per frame
+pub fn Game.prebuild(mut g: Game, ix: f64) -> bool needs { Mac } {
+    g.caps.prebuild(g.sc.cs, g.s, ix, minf(g.v.dpr * g.v.scale0, 4.0))
+}
+
+// Wall: he is pressed against the side of a pillar.
+priv fn Game.wall_check(mut g: Game, dt: f64) needs { Mac } {
+    let hit = wall_hit(g.s, g.prev, g.phase == .Dead)
+    if hit >= 0 {
+        let hp = hit.to_u64()
+        let low = g.s[3] + 24.0
+        if !g.fx.wall.on {
+            g.fx.tc = 0
+            g.fx.t_len = minf(g.fx.t_len, 24.0)
+            g.fx.wall.on = true
+            g.fx.wall.has = true
+            g.fx.wall.x = g.s[hp]
+            g.fx.wall.y0 = minf(low, g.s[hp + 2] - 4.0)
+            g.fx.wall.y1 = g.fx.wall.y0
+            for _i in 0..g.fx.few(8) {
+                let py = low + g.fx.rnd(-12.0, 12.0)
+                let vx = g.fx.rnd(-220.0, -50.0)
+                let vy = g.fx.rnd(-40.0, 150.0)
+                let life = g.fx.rnd(0.4, 0.7)
+                let size = g.fx.rnd(1.4, 3.2)
+                g.fx.spawn(D_DROP, g.s[2] + 12.0, py, vx, vy, life, size, 0, 1000.0, 1, 0.0)
+            }
+            g.fx.spawn(D_RING, g.s[2] + 14.0, low, 0.0, 0.0, 0.3, 16.0, 3, 900.0, 0, 0.0)
+            g.shake = maxf(g.shake, if g.rm { 0.0 } else { 2.6 })
+            g.sfx_land(0.8)
+        }
+        g.fx.wall.y1 = minf(g.fx.wall.y1, low)
+    } else {
+        g.fx.wall.on = false
+    }
+    g.mas.wl += ((if hit >= 0 { 1.0 } else { 0.0 }) - g.mas.wl) * minf(1.0, dt * 16.0)
+}
+
+// The hat that came off falls to the nearest ground.
+priv fn Game.hat_fall(mut g: Game, dt: f64) {
+    if g.fx.hat.on && !g.fx.hat.rest {
+        let h = g.fx.hat
+        h.t += dt
+        h.vy = maxf(h.vy - 900.0 * dt, -95.0)
+        h.vx *= 1.0 - dt * 0.8
+        h.x += (h.vx + (h.t * 5.0).sin() * 42.0) * dt
+        let y0 = h.y
+        h.y += h.vy * dt
+        h.rot = 0.3 + (h.t * 5.0 + 1.0).sin() * 0.55
+        if ground_at(g.s, h.x, y0 - 3.0, h.y - 3.0) is .Some(t) {
+            h.y = t + 3.0
+            h.rest = true
+            h.rot = 0.22
+        }
+        if h.y < -500.0 { h.on = false }
+        g.fx.hat = h
+    }
+}
+
+// One frame, dt seconds after the last (the caller has set `clock`): the rules, the effects, the picture.
+pub fn Game.frame(mut g: Game, dt: f64) needs { Mac } {
+    if g.phase == .Pause {
+        if g.prebuild(g.s[2]) { g.need_render = true }
+        if g.need_render {
+            g.render(1.0, 0.0)
+            g.need_render = false
+        }
+        return
+    }
+    let t0 = Mac.now()
+    g.anim += dt
+    if g.phase != .Dead { g.run_steps(dt) }
+    t0 = g.lap(0, t0)
+    let alpha = if g.phase == .Dead { 1.0 } else { clampf(g.acc / STEP, 0.0, 1.0) }
+    let ix = li(g.prev[2], g.s[2], alpha)
+    let iy = li(g.prev[3], g.s[3], alpha)
+    g.mas.lf = clampf(0.0 - li(g.yo_p, g.yo, alpha) / 9.0, 0.0, 1.0)
+    if g.hold_on { // he has held a jump: he knows now
+        if g.is_held() && g.clock - g.held_at >= 0.2 {
+            g.h2_learned = true
+            g.set_hint("")
+        } else if g.clock - g.h2_at > 6.0 {
+            g.set_hint("")
+        }
+    }
+    let blink = g.fx.rnd(0.0, 1.0)
+    g.mas.update(g.s, dt, g.anim, blink)
+    g.fx.update(g.s, dt, ix, iy)
+    g.fx.update_bugs(dt)
+    if g.shake > 0.0 { g.shake *= (0.0 - dt * 11.0).exp() }
+    let rx = g.s[2] - g.last_run_x
+    if g.phase != .Dead && g.s[5] == 1.0 && g.s[1] != 2.0 && (if rx < 0.0 { 0.0 - rx } else { rx }) > (if g.rm { 40.0 } else { 13.0 }) { // splashes and dots left on the cap
+        g.last_run_x = g.s[2]
+        let top = g.s[3]
+        let sx = g.s[2] - 12.0 - g.fx.rnd(0.0, 8.0)
+        let life = g.fx.rnd(0.5, 0.9)
+        let size = g.fx.rnd(1.1, 2.6)
+        g.fx.spawn(D_STAIN, sx, top, 0.0, 0.0, life, size, 0, 900.0, 0, 0.0)
+        if !g.rm && g.fx.rnd(0.0, 1.0) < 0.7 {
+            let vx = g.fx.rnd(-70.0, -10.0)
+            let vy = g.fx.rnd(60.0, 140.0)
+            let life2 = g.fx.rnd(0.3, 0.55)
+            let size2 = g.fx.rnd(1.1, 2.3)
+            g.fx.spawn(D_DROP, g.s[2] - 10.0, top + 1.0, vx, vy, life2, size2, 0, 900.0, 1, 0.0)
+        }
+    }
+    g.hat_fall(dt)
+    g.fx.grow_drips(g.s, g.caps, g.phase == .Dead, dt, ix)
+    g.wall_check(dt)
+    t0 = g.lap(1, t0)
+    g.prebuild(ix)
+    g.set_score(g.s[9].floor().to_i64())
+    t0 = g.lap(2, t0)
+    g.render(alpha, dt)
+}
+
+// The picture: the far world and the near world, then the page's text.
+pub fn Game.render(mut g: Game, alpha: f64, dt: f64) needs { Mac } {
+    let t0 = Mac.now()
+    let pose = g.camera(alpha, dt)
+    let shx = if g.shake > 0.05 { (g.fx.rnd(0.0, 1.0) - 0.5) * 2.0 * g.shake } else { 0.0 }
+    let shy = if g.shake > 0.05 { (g.fx.rnd(0.0, 1.0) - 0.5) * 2.0 * g.shake } else { 0.0 }
+    Mac.tx_begin(Mac.k_transaction())
+    Mac.tx_no_actions(Mac.k_transaction(), true)
+    at(g.sc.stage, shx, shy, g.v.w, g.v.h, g.v.h)
+    g.sc.place(g.v, pose.ix, g.anim, !g.rm)
+    t0 = g.lap(3, t0)
+    g.draw_world(pose, alpha, dt)
+    t0 = Mac.now()
+    // the hint sits on the black below the drips of the ground he stands on, wherever the camera has put that
+    if g.hint_on {
+        let ty = g.v.base_y + (g.v.cam_y - g.last_under + 70.0) * g.v.scale
+        g.hint_y = if g.hint_y != 0.0 { g.hint_y + (ty - g.hint_y) * (1.0 - (0.0 - dt * 8.0).exp()) } else { ty }
+    }
+    if g.end_at >= 0.0 && g.clock >= g.end_at {
+        g.hud.show_end(g.fonts, g.end_score, g.end_new, g.end_prev, g.clock)
+        g.end_at = -1.0
+    }
+    g.hud.update(g.clock, g.hint_y, g.rm)
+    t0 = g.lap(8, t0)
+    Mac.tx_commit(Mac.k_transaction())
+    t0 = g.lap(9, t0)
+}
+
+// ---- the button
+
+pub fn Game.press(mut g: Game) needs { Mac } {
+    g.held_at = g.clock
+    if g.phase == .Dead {
+        if g.clock - g.dead_at >= RESTART_DELAY {
+            g.start(new_seed(), false)
+            g.suppress = true
+        }
+        return
+    }
+    if g.phase == .Pause {
+        g.phase = if g.s[1] == 0.0 { Phase.Wait } else { Phase.Run }
+        g.acc = 0.0
+        g.set_hint(if g.s[1] == 0.0 { TAP_JUMP } else { "" })
+        g.suppress = true
+        return
+    }
+    if !g.suppress { g.pend = true }
+}
+
+pub fn Game.release_check(mut g: Game) {
+    if !g.is_held() { g.suppress = false }
+}
+
+// Losing focus or hiding the window: let go of the button; a run in progress pauses.
+pub fn Game.pause(mut g: Game) needs { Mac } {
+    g.down_ptr = false
+    g.down_space = false
+    g.down_up = false
+    g.release_check()
+    if g.phase == .Run {
+        g.phase = .Pause
+        g.set_hint(TAP_GO_ON)
+        g.need_render = true
+    }
+}
+
+// ---- sound: the other agent's module goes here; until then the events are only counted
+priv fn Game.sfx_jump(g: Game) {}
+priv fn Game.sfx_land(g: Game, s: f64) {}
+priv fn Game.sfx_collect(g: Game, n: u64) {}
+priv fn Game.sfx_pop(g: Game) {}
+priv fn Game.sfx_burst(g: Game) {}

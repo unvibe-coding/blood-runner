@@ -1,0 +1,435 @@
+namespace bloodrunner
+
+// The drop with his hat, and the bugs: springs for the squash and the hat, one silhouette for body, legs and arms.
+
+const ARM_L: f64 = 12.6 // the arms' length
+const HAT_TIP_X: f64 = 9.0 // where the tip of the hat rests; the spring moves it
+const HAT_TIP_Y: f64 = -17.0
+
+pub struct Mas {
+    phase: f64, sq: f64, sqv: f64
+    blink_at: f64, blink_t: f64, happy: f64
+    hx: f64, hy: f64, hvx: f64, hvy: f64
+    a_n: f64, a_f: f64, gx: f64, gy: f64, lean: f64
+    wl: f64 // how much he is pressed against a wall (0..1)
+    lf: f64 // how much he is climbing a ledge (0..1)
+}
+
+pub fn Mas.new() -> Mas {
+    Mas { phase: 0.0, sq: 0.0, sqv: 0.0, blink_at: 2.0, blink_t: -1.0, happy: 0.0, hx: 0.0, hy: 0.0, hvx: 0.0, hvy: 0.0, a_n: 0.3, a_f: -0.3, gx: 1.0, gy: 0.0, lean: 0.06, wl: 0.0, lf: 0.0 }
+}
+
+pub fn Mas.reset(mut m: Mas) {
+    m.sq = 0.0
+    m.sqv = 0.0
+    m.hx = 0.0
+    m.hy = 0.0
+    m.hvx = 0.0
+    m.hvy = 0.0
+    m.happy = 0.0
+    m.a_n = 0.3
+    m.a_f = -0.3
+    m.lean = 0.06
+    m.wl = 0.0
+    m.lf = 0.0
+}
+
+// the gradients the mascot is painted with
+pub struct Paints { mg: Id, rim: Id, light: Id, side: Id, hat: Id }
+
+pub fn paints(cs: Id) -> Paints needs { Mac } {
+    Paints {
+        mg: gradient(cs, [stop(0.0, 255.0, 110.0, 104.0, 1.0), stop(0.34, 243.0, 25.0, 59.0, 1.0), stop(1.0, 189.0, 11.0, 40.0, 1.0)]),
+        rim: gradient(cs, [stop(0.0, 255.0, 228.0, 208.0, 0.85), stop(0.45, 255.0, 190.0, 170.0, 0.3), stop(1.0, 255.0, 170.0, 150.0, 0.0)]),
+        light: gradient(cs, [stop(0.0, 255.0, 70.0, 80.0, 0.5), stop(1.0, 255.0, 70.0, 80.0, 0.0)]),
+        side: gradient(cs, [stop(0.0, 255.0, 200.0, 176.0, 0.0), stop(0.55, 255.0, 200.0, 176.0, 0.26), stop(1.0, 255.0, 200.0, 176.0, 0.0)]),
+        hat: gradient(cs, [stop(0.0, 216.0, 22.0, 47.0, 1.0), stop(1.0, 138.0, 4.0, 32.0, 1.0)]),
+    }
+}
+
+priv fn easing(a: f64, b: f64, k: f64) -> f64 {
+    a + (b - a) * k
+}
+
+pub fn Mas.update(mut m: Mas, s: [f64], dt: f64, anim: f64, rnd: f64) {
+    let vy = s[4]
+    let gr = s[5] == 1.0
+    let sp = s[6]
+    m.phase += dt * (5.5 + clampf((sp - 180.0) / 160.0, 0.0, 1.0) * 1.6) * TAU * (if gr { 1.0 } else { 0.15 })
+    let t = anim
+    let sn = m.phase.sin()
+    // the hat tip trails the run and lags the jump
+    let tx = 0.0 - sp * 0.034 + (if gr { sn * 2.4 } else { 0.0 })
+    let ty = vy * 0.021 + (if gr { 0.0 - sn.abs() * 6.0 } else { 0.0 })
+    // springs, in small steps so a slow frame cannot blow them up
+    let n = (dt * 240.0).ceil().to_u64()
+    let h = dt / n.to_f64()
+    for _i in 0..n {
+        m.sqv += (-520.0 * m.sq - 20.0 * m.sqv) * h
+        m.sq += m.sqv * h
+        m.hvx += ((tx - m.hx) * 260.0 - m.hvx * 9.0) * h
+        m.hvy += ((ty - m.hy) * 260.0 - m.hvy * 9.0) * h
+        m.hx += m.hvx * h
+        m.hy += m.hvy * h
+    }
+    let tn: f64 = 0.0
+    let tf: f64 = 0.0
+    if m.wl > 0.5 {
+        tn = PI - 1.5 + (t * 26.0).sin() * 0.3
+        tf = 0.0 - (PI - 0.4) + (t * 26.0 + 1.0).sin() * 0.12
+    } else if m.lf > 0.35 { // up over the edge: arms up
+        tn = PI - 0.85 + (t * 30.0).sin() * 0.1
+        tf = 0.0 - (PI - 0.85) + (t * 30.0 + 1.0).sin() * 0.1
+    } else if gr {
+        tn = 0.46 + 0.5 * sn
+        tf = -0.46 - 0.5 * sn
+    } else if vy > 0.0 {
+        tn = PI - 0.72 + (t * 20.0).sin() * 0.08
+        tf = 0.0 - (PI - 0.72) + (t * 20.0 + 1.0).sin() * 0.08
+    } else {
+        let w = (t * 34.0).sin() * 0.36
+        tn = PI - 1.05 + w
+        tf = 0.0 - (PI - 1.05) - w
+    }
+    let f = minf(1.0, dt * (if m.lf > 0.35 { 40.0 } else { 22.0 }))
+    m.a_n += (tn - m.a_n) * f
+    m.a_f += (tf - m.a_f) * f
+    m.gx += (1.1 - m.gx) * minf(1.0, dt * 10.0)
+    m.gy += ((if gr { 0.0 } else if vy > 0.0 { -1.5 } else { 1.5 }) - m.gy) * minf(1.0, dt * 14.0)
+    m.lean += ((if gr { 0.06 } else { clampf(0.0 - vy * 0.00019, -0.11, 0.16) }) - m.lean) * minf(1.0, dt * 12.0)
+    if m.happy > 0.0 { m.happy -= dt }
+    if t >= m.blink_at && m.blink_t < 0.0 { m.blink_t = 0.0 }
+    if m.blink_t >= 0.0 {
+        m.blink_t += dt
+        if m.blink_t > 0.13 {
+            m.blink_t = -1.0
+            m.blink_at = t + 2.2 + rnd * 3.2
+        }
+    }
+    m.hx = clampf(m.hx, -17.0, 8.0)
+    m.hy = clampf(m.hy, -12.0, 13.0)
+}
+
+// body, legs and arms in ONE silhouette: one fill, one gradient, no outline between the parts
+priv fn silhouette(c: Id, m: Mas, s: [f64], bob: f64, anim: f64, mut arm: Vec<f64>) needs { Mac } {
+    let wl = m.wl
+    let lf = m.lf
+    let vy = s[4]
+    let gr = s[5] == 1.0
+    let sn = m.phase.sin()
+    let cs = m.phase.cos()
+    Mac.begin_path(c)
+    // a ball, widest in the middle, broad round top
+    Mac.move_to(c, 0.0, -55.0)
+    Mac.curve_to(c, 14.6, -55.0, 25.0, -44.4, 25.0, -31.0)
+    Mac.curve_to(c, 25.0, -17.6, 14.6, -7.0, 0.0, -7.0)
+    Mac.curve_to(c, -14.6, -7.0, -25.0, -17.6, -25.0, -31.0)
+    Mac.curve_to(c, -25.0, -44.4, -14.6, -55.0, 0.0, -55.0)
+    Mac.close_path(c)
+    for i in 0..2 { // legs: short and plump
+        let ph = if i == 1 { -1.0 } else { 1.0 }
+        let lx = if i == 1 { 11.2 } else { -9.2 }
+        let fi = i.to_f64()
+        let ox: f64 = 0.0
+        let oy: f64 = 0.0
+        if wl > 0.5 || lf > 0.35 {
+            ox = (anim * 30.0 + fi * 2.0).sin() * 2.4
+            oy = 2.0 + (1.0 + (anim * 30.0 + fi * 2.0).sin()) * 1.5
+        } else if gr {
+            ox = cs * ph * 3.6
+            oy = maxf(0.0, sn * ph) * 4.2
+        } else if vy > 0.0 {
+            ox = ph * 1.2
+            oy = 2.4 + fi * 1.2
+        } else {
+            ox = ph * 3.4
+            oy = 1.6
+        }
+        let fy = 0.0 - oy - bob
+        limb_path(c, lx, -13.0, 6.0, lx + ox, fy - 5.2, 5.2)
+        Mac.move_to(c, lx + ox + 8.8, fy - 4.4)
+        ellipse_path(c, lx + ox + 1.6, fy - 4.4, 7.2, 4.4, 0.0)
+        Mac.close_path(c)
+    }
+    for i in 0..2 { // arms grow out of the sides and hang like sausages, no joint
+        let px = if i == 1 { 22.6 } else { -22.6 }
+        let ang = if i == 1 { m.a_f } else { m.a_n }
+        let ex = px - ang.sin() * ARM_L
+        let ey = -31.0 + ang.cos() * ARM_L
+        limb_path(c, px, -31.0, 5.1, ex, ey, 4.1)
+        arm[2 * i] = (px * 2.0 + ex) / 3.0
+        arm[2 * i + 1] = (-31.0 * 2.0 + ey) / 3.0
+    }
+}
+
+// the hat: origin = middle of the band; a real horn that bends over and ends in the pom-pom
+pub fn draw_hat(c: Id, p: Paints, tx: f64, ty: f64) needs { Mac } {
+    fill_color(c, rgba(70.0, 0.0, 18.0, 0.32))
+    fill_ellipse(c, 0.0, 3.6, 13.0, 2.8, 0.0)
+    let bx = 0.0
+    let by = -2.0
+    let cx = -2.5 + tx * 0.16
+    let cy = ty * 0.78 - 1.0
+    Mac.begin_path(c)
+    for n in 0..13 { // one side out to the tip
+        let t = n.to_f64() / 12.0
+        hat_point(c, bx, by, cx, cy, tx, ty, t, 1.0, n == 0)
+    }
+    let n: u64 = 12
+    while n > 0 { // and back on the other
+        n -= 1
+        hat_point(c, bx, by, cx, cy, tx, ty, n.to_f64() / 12.0, -1.0, false)
+    }
+    Mac.close_path(c)
+    Mac.save(c)
+    Mac.clip(c)
+    linear(c, p.hat, -12.0, 0.0, 12.0, -14.0)
+    Mac.restore(c)
+    // the hat's own highlight, along the bend
+    stroke_color(c, rgba(255.0, 128.0, 128.0, 0.6))
+    round_lines(c, 1.7)
+    Mac.begin_path(c)
+    for n in 1..8 {
+        hat_point(c, bx, by, cx, cy, tx, ty, n.to_f64() / 10.0, 0.52, n == 1)
+    }
+    Mac.stroke_path(c)
+    fill_color(c, hex(0xfff7ef)) // the thick, fluffy band
+    fill_rr(c, -13.4, -3.7, 26.8, 7.4, 3.7)
+    Mac.begin_path(c)
+    for n in 0..7 {
+        let nf = n.to_f64()
+        let odd = (n & 1).to_f64()
+        circle_path(c, -11.4 + nf * 3.8, -3.2 + odd * 0.5, 2.5)
+        circle_path(c, -11.4 + nf * 3.8, 3.2 - odd * 0.5, 2.5)
+    }
+    Mac.fill_path(c)
+    fill_color(c, rgba(205.0, 140.0, 140.0, 0.3))
+    fill_rr(c, -12.0, 0.8, 24.0, 2.4, 1.2)
+    fill_color(c, hex(0xecd0ca)) // pom-pom
+    fill_circle(c, tx + 0.5, ty + 0.9, 5.7)
+    fill_color(c, hex(0xfffaf6))
+    Mac.begin_path(c)
+    for n in 0..6 {
+        let a = n.to_f64() * 1.047 + 0.4
+        circle_path(c, tx + a.cos() * 3.3, ty + a.sin() * 3.3, 2.5)
+    }
+    circle_path(c, tx, ty, 4.4)
+    Mac.fill_path(c)
+}
+
+// adds the point at t along the hat's horn, `side` of its centre line, to the current path
+priv fn hat_point(c: Id, bx: f64, by: f64, cx: f64, cy: f64, tx: f64, ty: f64, t: f64, side: f64, first: bool) needs { Mac } {
+    let u = 1.0 - t
+    let px = u * u * bx + 2.0 * u * t * cx + t * t * tx
+    let py = u * u * by + 2.0 * u * t * cy + t * t * ty
+    let dx = 2.0 * u * (cx - bx) + 2.0 * t * (tx - cx)
+    let dy = 2.0 * u * (cy - by) + 2.0 * t * (ty - cy)
+    let l0 = dx.hypot(dy)
+    let l = if l0 == 0.0 { 1.0 } else { l0 }
+    let h = 11.6 * u.pow(0.8) * side
+    let x = px + dy / l * h
+    let y = py - dx / l * h
+    if first { Mac.move_to(c, x, y) } else { Mac.line_to(c, x, y) }
+}
+
+// ix, iy: where he is drawn; mlim: the distance to a wall on his right
+pub fn draw_mascot(c: Id, m: Mas, p: Paints, s: [f64], ix: f64, iy: f64, mlim: f64, anim: f64, hat: bool) needs { Mac } {
+    let vy = s[4]
+    let gr = s[5] == 1.0
+    let sn = m.phase.sin()
+    let wl = m.wl
+    let lf = m.lf
+    let stretch = if vy > 0.0 { 0.1 * clampf(vy / 560.0, 0.0, 1.0) } else { 0.06 * clampf(0.0 - vy / 900.0, 0.0, 1.0) }
+    let sy = (1.0 + stretch) * (1.0 - clampf(m.sq, -0.3, 0.4)) * (1.0 + 0.08 * wl) * (1.0 - 0.1 * lf)
+    let sx0 = clampf(1.0 / sy, 0.8, 1.32)
+    // a wall on the right: he is squeezed flat so that his right side ends exactly at the wall, never inside it
+    let reach = maxf(27.7, 22.6 - m.a_f.sin() * ARM_L + 4.1)
+    let sx = maxf(minf(sx0, mlim / reach), sx0 * 0.6)
+    let shift = maxf(0.0, reach * sx - mlim)
+    Mac.save(c)
+    Mac.translate(c, ix - shift, 0.0 - iy)
+    Mac.rotate(c, m.lean * (1.0 - wl))
+    Mac.scale(c, sx, sy)
+    let bob = if gr { 0.0 - sn.abs() * 1.5 } else { 0.0 }
+    Mac.translate(c, 0.0, bob)
+    let arm: Vec<f64> = [0.0, 0.0, 0.0, 0.0]
+    // thin warm rim light, outside the silhouette: strongest on the moon side
+    silhouette(c, m, s, bob, anim, mut arm)
+    Mac.set_line_join(c, 1)
+    Mac.set_line_width(c, 1.8)
+    Mac.save(c)
+    Mac.stroke_to_path(c)
+    Mac.clip(c)
+    radial(c, p.rim, 18.0, -48.0, 0.0, 18.0, -48.0, 38.0, false)
+    Mac.restore(c)
+    silhouette(c, m, s, bob, anim, mut arm)
+    Mac.save(c)
+    Mac.clip(c)
+    radial(c, p.mg, -10.0, -42.0, 2.0, -3.0, -30.0, 58.0, true)
+    // light bounced up from the ground, and light from the moon
+    Mac.save(c)
+    Mac.clip_rect(c, rect(-45.0, -60.0, 90.0, 62.0))
+    radial(c, p.light, 8.0, -4.0, 0.0, 8.0, -4.0, 38.0, false)
+    Mac.restore(c)
+    Mac.save(c)
+    Mac.clip_rect(c, rect(0.0, -60.0, 45.0, 62.0))
+    linear(c, p.side, 4.0, 0.0, 34.0, 0.0)
+    Mac.restore(c)
+    Mac.restore(c)
+    // the picture's highlight arc
+    stroke_color(c, rgba(255.0, 218.0, 208.0, 0.92))
+    round_lines(c, 3.8)
+    Mac.begin_path(c)
+    Mac.move_to(c, -20.6, -28.5)
+    Mac.quad_to(c, -19.6, -43.0, -10.5, -49.6)
+    Mac.stroke_path(c)
+    fill_color(c, rgba(255.0, 218.0, 208.0, 0.9))
+    fill_circle(c, -21.2, -21.0, 2.0)
+    // soft light along the bottom
+    stroke_color(c, rgba(255.0, 150.0, 134.0, 0.17))
+    Mac.set_line_width(c, 2.8)
+    Mac.begin_path(c)
+    Mac.move_to(c, -13.0, -10.4)
+    Mac.quad_to(c, 0.0, -7.2, 14.0, -11.2)
+    Mac.stroke_path(c)
+    fill_color(c, rgba(255.0, 214.0, 204.0, 0.5))
+    Mac.begin_path(c)
+    for i in 0..2 {
+        ellipse_path(c, arm[2 * i] - 1.2, arm[2 * i + 1], 0.9, 2.4, 0.0)
+    }
+    Mac.fill_path(c)
+    // face: three quarters, turned to the right
+    let fx = 4.4 + 3.4 * wl
+    let bl = if m.blink_t >= 0.0 { (m.blink_t / 0.13 * PI).sin() } else { 0.0 }
+    let ey = -37.4 + m.gy * 0.7
+    let ex = m.gx * 0.8 + 2.4 * wl
+    let er = 1.0 + 0.5 * wl
+    let dark = hex(0x12030a)
+    fill_color(c, dark)
+    for i in 0..2 {
+        let cx = fx + (if i == 1 { 9.4 } else { -9.0 }) + ex
+        let ry = 2.8 * er * (1.0 - 0.9 * bl)
+        fill_ellipse(c, cx, ey, 2.4 * er - (if i == 1 { 0.0 } else { 0.15 }), ry, 0.0)
+        if bl < 0.5 {
+            fill_color(c, hex(0xffffff))
+            fill_circle(c, cx - 0.8, ey - 1.05 * er, 0.95 * er)
+            Mac.set_alpha(c, 0.6)
+            fill_circle(c, cx + 0.85, ey + 0.9 * er, 0.45)
+            Mac.set_alpha(c, 1.0)
+            fill_color(c, dark)
+        }
+    }
+    let mx = fx + 0.5 + ex * 0.6
+    let my = -31.2 + m.gy * 0.4
+    if m.happy > 0.0 {
+        fill_color(c, hex(0x2a010b))
+        Mac.begin_path(c)
+        Mac.move_to(c, mx - 4.0, my - 1.0)
+        Mac.quad_to(c, mx, my + 0.3, mx + 4.0, my - 1.0)
+        Mac.quad_to(c, mx + 3.1, my + 4.6, mx, my + 4.6)
+        Mac.quad_to(c, mx - 3.1, my + 4.6, mx - 4.0, my - 1.0)
+        Mac.fill_path(c)
+        fill_color(c, hex(0xff6f78))
+        fill_ellipse(c, mx, my + 3.5, 1.9, 1.0, 0.0)
+    } else if wl > 0.3 {
+        fill_color(c, hex(0x2a010b))
+        fill_ellipse(c, mx, my + 1.2, 2.3, 3.0, 0.0)
+    } else if !gr && vy < -80.0 {
+        fill_color(c, hex(0x2a010b))
+        fill_ellipse(c, mx, my + 0.8, 2.1, 2.8, 0.0)
+    } else {
+        stroke_color(c, hex(0x3a0211))
+        round_lines(c, 1.5)
+        Mac.begin_path(c)
+        Mac.move_to(c, mx - 3.3, my)
+        Mac.line_to(c, mx + 3.3, my)
+        Mac.stroke_path(c)
+    }
+    if hat {
+        Mac.save(c)
+        Mac.translate(c, 3.2, -53.4)
+        Mac.rotate(c, 0.3)
+        draw_hat(c, p, HAT_TIP_X + m.hx, HAT_TIP_Y + m.hy)
+        Mac.restore(c)
+    }
+    Mac.restore(c)
+}
+
+// A bug standing on `top` at bx. t: time for the walk; sx, sy: squash; rot: tumble; ph: phase.
+pub fn draw_bug(c: Id, bx: f64, top: f64, dir: f64, t: f64, sx: f64, sy: f64, rot: f64, ph: f64) needs { Mac } {
+    Mac.save(c)
+    Mac.translate(c, bx, 0.0 - top + 1.4)
+    if rot != 0.0 { Mac.rotate(c, rot) }
+    Mac.scale(c, 0.38 * (if dir > 0.0 { -1.0 } else { 1.0 }) * sx, 0.38 * sy)
+    let w = t * 9.0 + ph
+    let bob = (w.sin()).abs() * 2.4
+    Mac.translate(c, 0.0, 0.0 - bob)
+    let ink = hex(0x0b0206)
+    stroke_color(c, ink)
+    round_lines(c, 9.0)
+    Mac.begin_path(c)
+    for i in 0..4 {
+        let a = if i == 0 { -44.0 } else if i == 1 { -20.0 } else if i == 2 { 20.0 } else { 44.0 }
+        let b = if i == 0 || i == 3 { -14.0 } else { -8.0 }
+        let cx = if i == 0 { -66.0 } else if i == 1 { -28.0 } else if i == 2 { 28.0 } else { 66.0 }
+        let d = if i == 0 || i == 3 { 0.0 } else { 6.0 }
+        let p = w + (if i == 0 || i == 3 { 0.0 } else { PI })
+        Mac.move_to(c, a, b)
+        Mac.line_to(c, cx + p.sin() * 7.0, d - maxf(0.0, p.cos()) * 8.0 + bob)
+    }
+    let sw = (t * 3.4 + ph).sin() * 7.0
+    let sw2 = (t * 3.4 + ph + 1.7).sin() * 7.0
+    Mac.move_to(c, -26.0, -74.0)
+    Mac.quad_to(c, -36.0 + sw * 0.5, -100.0, -58.0 + sw, -104.0 + sw.abs() * 0.4)
+    Mac.move_to(c, -6.0, -80.0)
+    Mac.quad_to(c, -4.0 + sw2 * 0.4, -108.0, 18.0 + sw2, -116.0 + sw2.abs() * 0.3)
+    Mac.stroke_path(c)
+    // body: a dome, 'M-62-10a62 66 0 0 1 124 0q-62 16-124 0z'
+    fill_color(c, ink)
+    Mac.begin_path(c)
+    Mac.move_to(c, -62.0, -10.0)
+    Mac.save(c)
+    Mac.translate(c, 0.0, -10.0)
+    Mac.scale(c, 62.0, 66.0)
+    Mac.arc(c, 0.0, 0.0, 1.0, PI, TAU, 0)
+    Mac.restore(c)
+    Mac.quad_to(c, 0.0, 6.0, -62.0, -10.0)
+    Mac.close_path(c)
+    Mac.fill_path(c)
+    round_lines(c, 5.0)
+    stroke_color(c, hex(0x5a1226))
+    Mac.begin_path(c)
+    Mac.move_to(c, 4.0, -75.0)
+    Mac.quad_to(c, 14.0, -40.0, 6.0, -6.0)
+    Mac.stroke_path(c)
+    stroke_color(c, rgba(255.0, 106.0, 85.0, 0.75)) // gloss: 'M22-66a52 52 0 0 1 32 40'
+    Mac.begin_path(c)
+    svg_arc(c, 22.0, -66.0, 52.0, false, true, 54.0, -26.0)
+    Mac.stroke_path(c)
+    fill_color(c, hex(0xffe9d6))
+    fill_circle(c, -34.0, -34.0, 11.0)
+    fill_color(c, ink)
+    fill_circle(c, -37.0, -33.0, 5.0)
+    Mac.restore(c)
+}
+
+// An SVG arc of a circle from the current point (x0, y0) to (x1, y1); starts a path at (x0, y0).
+pub fn svg_arc(c: Id, x0: f64, y0: f64, r: f64, large: bool, sweep: bool, x1: f64, y1: f64) needs { Mac } {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let d = dx.hypot(dy)
+    let q = r * r - d * d / 4.0
+    let h = (if q < 0.0 { 0.0 } else { q }).sqrt()
+    let sg = if large != sweep { 1.0 } else { -1.0 }
+    let cx = (x0 + x1) / 2.0 + sg * h * (0.0 - dy) / d
+    let cy = (y0 + y1) / 2.0 + sg * h * dx / d
+    let a0 = (y0 - cy).atan2(x0 - cx)
+    let a1 = (y1 - cy).atan2(x1 - cx)
+    if sweep {
+        if a1 < a0 { a1 += TAU }
+    } else {
+        if a1 > a0 { a1 -= TAU }
+    }
+    Mac.move_to(c, x0, y0)
+    Mac.arc(c, cx, cy, r, a0, a1, if sweep { 0 } else { 1 })
+}

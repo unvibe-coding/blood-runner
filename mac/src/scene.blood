@@ -1,0 +1,479 @@
+namespace bloodrunner
+
+// The picture's layers. The far world (sky, moon, four parallax tiles, two layers of motes) is drawn once into images; each frame
+// only moves them. The near world (pillars, items, bugs, the drop, the effects) is one transparent canvas drawn anew every frame.
+// All y here is down, from the top of the window, like the page; layers are placed with `at`.
+
+const PG: f64 = 1300.0 // the picture's ground line, and the tile width, in picture units
+const WP: f64 = 2100.0
+const TILES: u64 = 6
+
+@derive(Copy) pub struct View {
+    w: f64, h: f64 // the window's content, in points
+    dpr: f64
+    wpx: u64, hpx: u64
+    scale0: f64, ps0: f64
+    px: f64, base_y: f64 // where the drop stands on the screen
+    vw: f64, scale: f64, cam_y: f64
+}
+
+pub fn View.new(w: f64, h: f64, dpr: f64) -> View {
+    let scale0 = minf(w / 360.0, h / 400.0)
+    View {
+        w: w, h: h, dpr: dpr,
+        wpx: (w * dpr).round().to_u64(), hpx: (h * dpr).round().to_u64(),
+        scale0: scale0, ps0: scale0 / 3.0,
+        px: w * 0.27, base_y: h * 0.68,
+        vw: 360.0, scale: scale0, cam_y: 0.0,
+    }
+}
+
+@derive(Copy) pub struct Tile { img: Id, d: f64, top: f64, f: f64, pw: f64, ph: f64 }
+
+pub struct Sprites { drop: Sprite, token: Sprite, glow: Sprite, shadow: Sprite, flash: Sprite, plus: Option<Sprite>, halo: Sprite, disc: Sprite }
+
+pub struct Grads { body: Id, bleed: Id, edge: Id, gap: Id }
+
+// One buffer of the near world: memory shared with the GPU, and a context that draws in it.
+@derive(Copy) pub struct Surf { s: Id, c: Id, base: u64, bytes: u64 }
+
+pub struct Scene {
+    cs: Id
+    root: Id // the layer everything hangs from
+    stage: Id // the picture itself: it shakes
+    fg: Id // the near world
+    fgc: Id // its canvas
+    sky: Id
+    halo: Id
+    disc: Id
+    tiles: Vec<Id> // two layers for each of the six tiles
+    tile: Vec<Tile>
+    sp: Sprites
+    gr: Grads
+    paints: Paints
+    ring: Vec<Surf> // the near world's buffers, one after the other so the GPU never reads the one being drawn
+    turn: u64
+    body_l: Vec<Id> // for each pillar slot: its body, its cap; for each gap between two: its dark
+    cap_l: Vec<Id>
+    gap_l: Vec<Id>
+    cap_ver: Vec<u64>
+    glow_l: Id // the soft light round him and his shadow on the ground: layers too
+    shadow_l: Id
+}
+
+const SLOTS: u64 = 12
+const TALL: f64 = 1200.0 // the height, in units, of the images the pillars and gaps stretch
+
+// A new layer with an image; its frame is set later.
+pub fn new_layer() -> Id needs { Mac } {
+    Mac.init(Mac.alloc(Mac.k_layer()))
+}
+
+// Puts a layer at x, y (from the top), w by h, in a parent that is `hp` high.
+pub fn at(l: Id, x: f64, y: f64, w: f64, h: f64, hp: f64) needs { Mac } {
+    Mac.l_frame(l, rect(x, hp - y - h, w, h))
+}
+
+pub fn image_layer(img: Id) -> Id needs { Mac } {
+    let l = new_layer()
+    Mac.l_contents(l, .Some(img))
+    l
+}
+
+priv fn arches(p: Pen, bottom: f64, seed: u64, y: f64, w: f64, col: Rgba, a: f64) needs { Mac } {
+    let r = Rng { s: seed }
+    let xs: Vec<f64> = []
+    let ws: Vec<f64> = []
+    let hs: Vec<f64> = []
+    let px = 10.0
+    while px < WP - 200.0 {
+        let ww = w * (0.6 + r.next() * 0.9)
+        let h = y + r.next() * 260.0
+        if px + ww > WP { break }
+        xs.push(px)
+        ws.push(ww)
+        hs.push(h)
+        px += ww + 40.0 + r.next() * 150.0
+    }
+    for k in 0..2 {
+        let sh = k.to_f64() * WP
+        Mac.set_alpha(p.ctx, a)
+        fill_color(p.ctx, col)
+        for i in 0..xs.len() {
+            let x = xs[i] + sh
+            Mac.begin_path(p.ctx)
+            Mac.move_to(p.ctx, x, bottom + 40.0)
+            Mac.line_to(p.ctx, x, hs[i] + ws[i] / 2.0)
+            Mac.arc(p.ctx, x + ws[i] / 2.0, hs[i] + ws[i] / 2.0, ws[i] / 2.0, PI, TAU, 0)
+            Mac.line_to(p.ctx, x + ws[i], bottom + 40.0)
+            Mac.fill_path(p.ctx)
+        }
+        Mac.set_alpha(p.ctx, 1.0)
+    }
+}
+
+priv fn hill(p: Pen, bottom: f64, ext: f64, y: f64, a: f64, n1: f64, n2: f64, ph: f64, col: Rgba) needs { Mac } {
+    fill_color(p.ctx, col)
+    Mac.begin_path(p.ctx)
+    Mac.move_to(p.ctx, -4.0, bottom + 40.0)
+    let px = -4.0
+    while px <= WP + ext + 4.0 {
+        Mac.line_to(p.ctx, px, y + (TAU * n1 * px / WP + ph).sin() * a + (TAU * n2 * px / WP + ph * 2.0).sin() * a * 0.35)
+        px += 10.0
+    }
+    Mac.line_to(p.ctx, WP + ext + 4.0, bottom + 40.0)
+    Mac.fill_path(p.ctx)
+}
+
+priv fn motes(p: Pen, seed: u64, n: u64, rs: f64, ra: f64) needs { Mac } {
+    let r = Rng { s: seed }
+    let xs: Vec<f64> = []
+    let ys: Vec<f64> = []
+    let rr: Vec<f64> = []
+    let aa: Vec<f64> = []
+    for _i in 0..n {
+        xs.push(r.next() * WP)
+        ys.push(300.0 + r.next() * 1000.0)
+        rr.push((1.5 + r.next() * 4.0) * rs)
+        aa.push((0.12 + r.next() * 0.4) * ra)
+    }
+    fill_color(p.ctx, hex(0xffb59c))
+    for k in 0..2 {
+        let sh = k.to_f64() * WP
+        for i in 0..n {
+            Mac.set_alpha(p.ctx, aa[i])
+            fill_circle(p.ctx, xs[i] + sh, ys[i], rr[i])
+        }
+    }
+    Mac.set_alpha(p.ctx, 1.0)
+}
+
+// A tile layer: its picture runs from `top` for h units, drawn at d pixels per unit, 6 pixels wider than the period so the seams hide.
+priv fn tile_pen(cs: Id, d: f64, top: f64, h: f64) -> Pen needs { Mac } {
+    pen(cs, WP + 6.0 / d, h, 0.0, 0.0 - top, d)
+}
+
+priv fn tile_end(p: Pen, top: f64, f: f64) -> Tile needs { Mac } {
+    let s = p.finish()
+    Tile { img: s.img, d: s.d, top: top, f: f, pw: (s.w * s.d).round(), ph: (s.h * s.d).round() }
+}
+
+pub fn Scene.new(root: Id, v: View) -> Scene needs { Mac } {
+    let cs = Mac.cs_named(Mac.nsstr(Mac.k_string(), c"kCGColorSpaceSRGB"))
+    let d = minf(v.dpr * v.scale0, 4.0)
+    let pd = d * 1.15
+    let bottom = PG + (v.h - v.base_y) / (v.ps0 * 0.8) + 60.0
+    let td = v.dpr * v.ps0 * 0.7
+    let ext = 6.0 / td
+    // the far world
+    let tile: Vec<Tile> = []
+    let p1 = tile_pen(cs, td, 880.0, bottom - 880.0)
+    arches(p1, bottom, 1, 900.0, 120.0, hex(0xa8182f), 0.55)
+    tile.push(tile_end(p1, 880.0, 0.05))
+    let p2 = tile_pen(cs, td, 1100.0, bottom - 1100.0)
+    hill(p2, bottom, ext, 1180.0, 46.0, 2.0, 5.0, 1.0, hex(0x8d1029))
+    tile.push(tile_end(p2, 1100.0, 0.09))
+    let p3 = tile_pen(cs, td, 1110.0, bottom - 1110.0) // lighter and redder than the pillars, so nobody takes them for ground
+    arches(p3, bottom, 2, 1130.0, 86.0, hex(0xa41a33), 0.92)
+    tile.push(tile_end(p3, 1110.0, 0.17))
+    let p4 = tile_pen(cs, td, 1270.0, bottom - 1270.0)
+    hill(p4, bottom, ext, 1350.0, 40.0, 3.0, 6.0, 3.0, hex(0x460716))
+    tile.push(tile_end(p4, 1270.0, 0.3))
+    // the motes only live between y 300 and 1300: no need for a tile down to the bottom
+    let p5 = tile_pen(cs, td, 290.0, 1040.0)
+    motes(p5, 3, 64, 0.75, 0.8)
+    tile.push(tile_end(p5, 290.0, 0.42))
+    let p6 = tile_pen(cs, td, 290.0, 1040.0)
+    motes(p6, 5, 34, 1.5, 0.75)
+    tile.push(tile_end(p6, 290.0, 0.7))
+    // the sky is painted once
+    let sp = pen(cs, v.w + 24.0, v.h + 24.0, 0.0, 0.0, v.dpr)
+    let sg = gradient(cs, [stop(0.0, 27.0, 4.0, 16.0, 1.0), stop(0.34, 90.0, 10.0, 34.0, 1.0), stop(0.56, 196.0, 33.0, 58.0, 1.0), stop(0.72, 255.0, 106.0, 77.0, 1.0), stop(1.0, 255.0, 106.0, 77.0, 1.0)])
+    linear(sp.ctx, sg, 0.0, 12.0, 0.0, v.h + 12.0)
+    Mac.release(sg)
+    let sky = sp.finish()
+    // the moon: halo and disc as sprites
+    let md = v.dpr * v.ps0
+    let hp = pen(cs, 1240.0, 1240.0, 620.0, 620.0, md * 0.5)
+    let hg = gradient(cs, [stop(0.0, 255.0, 176.0, 143.0, 0.55), stop(1.0, 255.0, 106.0, 77.0, 0.0)])
+    Mac.save(hp.ctx)
+    Mac.begin_path(hp.ctx)
+    circle_path(hp.ctx, 0.0, 0.0, 620.0)
+    Mac.clip(hp.ctx)
+    radial(hp.ctx, hg, 0.0, 0.0, 0.0, 0.0, 0.0, 620.0, false)
+    Mac.restore(hp.ctx)
+    let halo = hp.finish()
+    let dp = pen(cs, 640.0, 640.0, 320.0, 320.0, md)
+    let dg = gradient(cs, [stop(0.0, 255.0, 241.0, 226.0, 1.0), stop(0.6, 255.0, 195.0, 164.0, 1.0), stop(1.0, 255.0, 138.0, 108.0, 1.0)])
+    Mac.save(dp.ctx)
+    Mac.begin_path(dp.ctx)
+    circle_path(dp.ctx, 0.0, 0.0, 318.0)
+    Mac.clip(dp.ctx)
+    radial(dp.ctx, dg, -50.9, -89.0, 0.0, 0.0, 0.0, 477.0, true)
+    Mac.restore(dp.ctx)
+    let disc = dp.finish()
+    // sprites of the near world
+    let drop = drop_sprite(cs, pd)
+    let token = token_sprite(cs, pd)
+    let gg = gradient(cs, [stop(0.0, 255.0, 104.0, 96.0, 0.62), stop(0.45, 255.0, 64.0, 76.0, 0.27), stop(1.0, 255.0, 64.0, 76.0, 0.0)])
+    let sg2 = gradient(cs, [stop(0.0, 48.0, 0.0, 12.0, 0.62), stop(0.6, 48.0, 0.0, 12.0, 0.3), stop(1.0, 48.0, 0.0, 12.0, 0.0)])
+    let fg2 = gradient(cs, [stop(0.0, 255.0, 236.0, 214.0, 0.9), stop(0.4, 255.0, 200.0, 170.0, 0.35), stop(1.0, 255.0, 200.0, 170.0, 0.0)])
+    let sprites = Sprites {
+        drop: drop, token: token,
+        glow: soft_sprite(cs, d * 0.6, 150.0, 150.0, gg),
+        shadow: soft_sprite(cs, d, 60.0, 16.0, sg2),
+        flash: soft_sprite(cs, d * 0.6, 80.0, 80.0, fg2),
+        plus: .None, halo: halo, disc: disc,
+    }
+    let grads = Grads {
+        body: gradient(cs, [stop(0.0, 58.0, 7.0, 22.0, 1.0), stop(0.5, 23.0, 3.0, 9.0, 1.0), stop(1.0, 12.0, 2.0, 6.0, 1.0)]),
+        bleed: gradient(cs, [stop(0.0, 196.0, 16.0, 44.0, 0.2), stop(1.0, 196.0, 16.0, 44.0, 0.0)]),
+        edge: gradient(cs, [stop(0.0, 255.0, 90.0, 96.0, 0.14), stop(0.5, 255.0, 70.0, 84.0, 0.26), stop(1.0, 255.0, 70.0, 84.0, 0.5)]),
+        gap: gradient(cs, [stop(0.0, 120.0, 10.0, 34.0, 0.0), stop(0.12, 150.0, 12.0, 38.0, 0.22), stop(0.45, 214.0, 22.0, 52.0, 0.62), stop(1.0, 255.0, 46.0, 64.0, 0.96)]),
+    }
+    // the layer tree: stage (sky, moon, tiles, near world); the page's text and buttons are added on top of it by the caller
+    let stage = new_layer()
+    at(stage, 0.0, 0.0, v.w, v.h, v.h)
+    Mac.l_add(root, stage)
+    let skyl = image_layer(sky.img)
+    at(skyl, -12.0, -12.0, v.w + 24.0, v.h + 24.0, v.h)
+    Mac.l_add(stage, skyl)
+    let haloL = image_layer(halo.img)
+    Mac.l_add(stage, haloL)
+    let discL = image_layer(disc.img)
+    Mac.l_add(stage, discL)
+    let tiles: Vec<Id> = []
+    for t in tile {
+        for _k in 0..2 {
+            let l = image_layer(t.img)
+            Mac.l_add(stage, l)
+            tiles.push(l)
+        }
+    }
+    let fgl = new_layer()
+    at(fgl, 0.0, 0.0, v.w, v.h, v.h)
+    Mac.l_add(stage, fgl)
+    let fgc = canvas(cs, v.wpx, v.hpx)
+    flipped(fgc, v.hpx)
+    Mac.set_quality(fgc, 2)
+    Scene {
+        cs: cs, root: root, stage: stage, fg: fgl, fgc: fgc, sky: skyl, halo: haloL, disc: discL,
+        tiles: tiles, tile: tile, sp: sprites, gr: grads, paints: paints(cs),
+        ring: [], turn: 0, body_l: [], cap_l: [], gap_l: [], cap_ver: [], glow_l: new_layer(), shadow_l: new_layer(),
+    }
+}
+
+// The pillars, their caps and the dark between them are layers: the GPU draws them from images made once. They go under the near
+// world's picture (`fg`), over the far world.
+pub fn Scene.add_pillars(mut sc: Scene, v: View) needs { Mac } {
+    let d = minf(v.dpr * v.scale0, 4.0)
+    let bp = pen(sc.cs, 12.0, TALL, 0.0, 0.0, d)
+    let c = bp.ctx
+    Mac.save(c)
+    Mac.clip_rect(c, rect(0.0, 11.0, 12.0, TALL - 11.0))
+    linear(c, sc.gr.body, 0.0, 0.0, 0.0, 640.0 / 3.0)
+    Mac.restore(c)
+    Mac.save(c)
+    Mac.clip_rect(c, rect(0.0, 12.0, 12.0, 34.0))
+    linear(c, sc.gr.bleed, 0.0, 0.0, 0.0, 34.0)
+    Mac.restore(c)
+    for e in 0..2 { // a faint light on both edges
+        let x = e.to_f64() * 9.8
+        Mac.save(c)
+        Mac.clip_rect(c, rect(x, 11.0, 2.2, 290.0))
+        linear(c, sc.gr.edge, 0.0, 11.0, 0.0, 300.0)
+        Mac.restore(c)
+    }
+    let body = bp.finish()
+    let gp = pen(sc.cs, 4.0, TALL, 0.0, 0.0, 1.0)
+    linear(gp.ctx, sc.gr.gap, 0.0, 0.0, 0.0, GAP_DEPTH)
+    let gap = gp.finish()
+    for _i in 0..(SLOTS - 1) {
+        let l = new_layer()
+        Mac.l_contents(l, .Some(gap.img))
+        Mac.l_hidden(l, true)
+        Mac.l_add(sc.stage, l)
+        sc.gap_l.push(l)
+    }
+    for _i in 0..SLOTS {
+        let l = new_layer()
+        Mac.l_contents(l, .Some(body.img))
+        Mac.l_cscale(l, v.dpr)
+        Mac.l_center(l, rect(0.4, 0.0, 0.2, 1.0)) // stretched well inside the lit edges, or their light spreads over the pillar
+        Mac.l_hidden(l, true)
+        Mac.l_add(sc.stage, l)
+        sc.body_l.push(l)
+    }
+    for _i in 0..SLOTS {
+        let l = new_layer()
+        Mac.l_hidden(l, true)
+        Mac.l_add(sc.stage, l)
+        sc.cap_l.push(l)
+        sc.cap_ver.push(0)
+    }
+    Mac.release(body.img)
+    Mac.release(gap.img)
+    Mac.l_contents(sc.shadow_l, .Some(sc.sp.shadow.img))
+    Mac.l_add(sc.stage, sc.shadow_l)
+    Mac.l_contents(sc.glow_l, .Some(sc.sp.glow.img))
+    Mac.l_add(sc.stage, sc.glow_l)
+    Mac.l_remove(sc.fg) // the near world's picture goes on top of them
+    Mac.l_add(sc.stage, sc.fg)
+}
+
+// The near world's buffers: four pictures, drawn in turn.
+pub fn Scene.add_surfaces(mut sc: Scene, v: View) needs { Mac } {
+    let keys: Vec<Id> = [nsstring("IOSurfaceWidth"), nsstring("IOSurfaceHeight"), nsstring("IOSurfaceBytesPerElement"), nsstring("IOSurfacePixelFormat")]
+    let vals: Vec<Id> = [Mac.number_i64(Mac.k_number(), v.wpx.to_i64()), Mac.number_i64(Mac.k_number(), v.hpx.to_i64()), Mac.number_i64(Mac.k_number(), 4), Mac.number_i64(Mac.k_number(), 1111970369)]
+    let props = Mac.dict(Mac.k_dict(), vals.view_of(), keys.view_of(), 4)
+    for _i in 0..4 {
+        if Mac.surface_new(props) is .Some(s) {
+            Mac.surface_value(s, nsstring("IOSurfaceColorSpace"), Mac.cs_plist(sc.cs))
+            Mac.surface_lock(s, 0, 0)
+            let base = Mac.surface_base(s)
+            let row = Mac.surface_row(s)
+            let c = Mac.bitmap_at(base, v.wpx, v.hpx, 8, row, sc.cs, 8194)
+            Mac.surface_unlock(s, 0, 0)
+            flipped(c, v.hpx)
+            Mac.set_quality(c, 2) // bilinear: the sprites are drawn at nearly the size they were made
+            sc.ring.push(Surf { s: s, c: c, base: base, bytes: row * v.hpx })
+        }
+    }
+}
+
+// Starts a picture of the near world: the next buffer, empty. Returns the context to draw in.
+pub fn Scene.begin(mut sc: Scene) -> Id needs { Mac } {
+    if sc.ring.len() == 0 { // no shared memory: an ordinary image
+        Mac.clear_rect(sc.fgc, rect(0.0, 0.0, 100000.0, 100000.0))
+        return sc.fgc
+    }
+    sc.turn = (sc.turn + 1) % sc.ring.len()
+    let b = sc.ring[sc.turn]
+    Mac.surface_lock(b.s, 0, 0)
+    Mac.memset(b.base, 0, b.bytes)
+    b.c
+}
+
+// Gives the picture to the layer.
+pub fn Scene.present(sc: Scene) needs { Mac } {
+    if sc.ring.len() == 0 {
+        let img = Mac.bitmap_image(sc.fgc)
+        Mac.l_contents(sc.fg, .Some(img))
+        Mac.release(img)
+        return
+    }
+    let b = sc.ring[sc.turn]
+    Mac.surface_unlock(b.s, 0, 0)
+    Mac.l_contents(sc.fg, .Some(b.s))
+}
+
+// ---- sprites
+
+priv fn drop_sprite(cs: Id, d: f64) -> Sprite needs { Mac } {
+    let p = pen(cs, 22.0, 22.0, 11.0, 11.0, d)
+    let c = p.ctx
+    let g = gradient(cs, [stop(0.0, 255.0, 111.0, 108.0, 1.0), stop(0.45, 238.0, 18.0, 53.0, 1.0), stop(1.0, 143.0, 4.0, 32.0, 1.0)])
+    Mac.save(c)
+    Mac.begin_path(c)
+    circle_path(c, 0.0, 0.0, 10.0)
+    Mac.clip(c)
+    radial(c, g, -3.6, -4.0, 1.0, 0.0, 0.0, 10.0, true)
+    Mac.restore(c)
+    Mac.release(g)
+    fill_color(c, rgba(255.0, 236.0, 230.0, 0.92))
+    fill_ellipse(c, -3.9, -4.4, 2.8, 1.7, -0.7)
+    stroke_color(c, rgba(255.0, 143.0, 128.0, 0.55))
+    Mac.set_line_width(c, 1.3)
+    Mac.begin_path(c)
+    Mac.arc(c, 0.0, 0.0, 7.6, 0.5, 1.9, 0)
+    Mac.stroke_path(c)
+    p.finish()
+}
+
+// the item from the picture: cream disc, red ring, red drop
+priv fn token_sprite(cs: Id, d: f64) -> Sprite needs { Mac } {
+    let r = 10.5
+    let p = pen(cs, 60.0, 60.0, 30.0, 30.0, d)
+    let c = p.ctx
+    let g = gradient(cs, [stop(0.0, 255.0, 217.0, 184.0, 0.7), stop(1.0, 255.0, 217.0, 184.0, 0.0)])
+    Mac.save(c)
+    Mac.begin_path(c)
+    circle_path(c, 0.0, 0.0, r * 2.5)
+    Mac.clip(c)
+    radial(c, g, 0.0, 0.0, 0.0, 0.0, 0.0, r * 2.5, false)
+    Mac.restore(c)
+    Mac.release(g)
+    stroke_color(c, rgba(52.0, 2.0, 18.0, 0.6)) // a dark edge, so it stays readable in front of the pale moon
+    Mac.set_line_width(c, r * 0.26 + 2.6)
+    Mac.begin_path(c)
+    circle_path(c, 0.0, 0.0, r)
+    Mac.stroke_path(c)
+    fill_color(c, hex(0xfff6ea))
+    stroke_color(c, hex(0xc4122f))
+    Mac.set_line_width(c, r * 0.34)
+    Mac.begin_path(c)
+    circle_path(c, 0.0, 0.0, r)
+    Mac.fill_path(c)
+    Mac.begin_path(c)
+    circle_path(c, 0.0, 0.0, r)
+    Mac.stroke_path(c)
+    fill_color(c, hex(0xb80f2c))
+    Mac.begin_path(c)
+    Mac.move_to(c, 0.0, 0.0 - r * 0.5)
+    Mac.curve_to(c, r * 0.1, 0.0 - r * 0.2, r * 0.42, 0.0, r * 0.42, r * 0.2)
+    Mac.arc(c, 0.0, r * 0.2, r * 0.42, 0.0, PI, 0)
+    Mac.curve_to(c, 0.0 - r * 0.42, 0.0, 0.0 - r * 0.1, 0.0 - r * 0.2, 0.0, 0.0 - r * 0.5)
+    Mac.fill_path(c)
+    p.finish()
+}
+
+// the "+5" that rises from a collected item
+pub fn plus_sprite(fonts: Fonts, cs: Id, d: f64) -> Sprite needs { Mac } {
+    let p = pen(cs, 36.0, 22.0, 18.0, 11.0, d)
+    let c = p.ctx
+    let l = fonts.line("+5", 13.0, 800.0, 0.0)
+    // 'middle' baseline: the middle of the em box on y = 0.5
+    let by = 0.5 + (l.asc - l.desc) / 2.0
+    let x = 0.0 - l.w / 2.0
+    Mac.set_line_join(c, 1)
+    Mac.set_line_width(c, 3.6)
+    stroke_color(c, rgba(70.0, 2.0, 22.0, 0.55))
+    Mac.text_mode(c, 1)
+    l.draw(c, x, by)
+    fill_color(c, hex(0xfff3ea))
+    Mac.text_mode(c, 0)
+    l.draw(c, x, by)
+    l.free()
+    p.finish()
+}
+
+// ---- the far world, each frame
+
+// The page's `li`: blend two states; a jump of more than 100 units is a new record, not movement.
+pub fn li(a: f64, b: f64, t: f64) -> f64 {
+    if (if b - a < 0.0 { a - b } else { b - a }) > 100.0 { b } else { a + (b - a) * t }
+}
+
+// Moves the moon and the tiles. ix: where the drop is; anim: seconds; drift: whether the motes sway.
+pub fn Scene.place(sc: Scene, v: View, ix: f64, anim: f64, drift: bool) needs { Mac } {
+    let ps = v.scale / 3.0
+    let w = v.w
+    let mxp = w * 0.648 - ix * 0.0006 * v.scale
+    let myp = v.base_y - 500.0 * ps + v.cam_y * v.scale * 0.01
+    at(sc.halo, mxp - 620.0 * ps, myp - 620.0 * ps, 1240.0 * ps, 1240.0 * ps, v.h)
+    at(sc.disc, mxp - 320.0 * ps, myp - 320.0 * ps, 640.0 * ps, 640.0 * ps, v.h)
+    for i in 0..TILES {
+        let t = sc.tile[i]
+        let dr = if i == 4 { 1.0 } else if i == 5 { 2.6 } else { 0.0 }
+        let sway = if drift && dr > 0.0 { (anim * 0.45 + dr * 2.0).sin() * 6.0 } else { 0.0 }
+        let sw = t.pw / t.d * ps
+        let hh = t.ph / t.d * ps
+        let stride = WP * ps
+        let y = v.base_y + (t.top - PG) * ps + v.cam_y * v.scale * t.f + sway
+        let m = ix * t.f * v.scale
+        let x0 = 0.0 - (m - (m / stride).floor() * stride)
+        let x0 = if x0 > 0.0 { x0 - stride } else { x0 }
+        at(sc.tiles[2 * i], x0, y, sw, hh, v.h)
+        at(sc.tiles[2 * i + 1], x0 + stride, y, sw, hh, v.h)
+    }
+}

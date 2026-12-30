@@ -1,0 +1,242 @@
+namespace bloodrunner
+
+// Drawing helpers over Core Graphics. Every context here is y-down like a canvas: `flipped` sets that up, so the
+// drawing code can use the page's numbers as they are.
+
+const PI: f64 = 3.141592653589793
+const TAU: f64 = 6.283185307179586
+
+@derive(Copy) pub struct Rgba { r: f64, g: f64, b: f64, a: f64 }
+
+// Colours as the page writes them: 0..255 channels and an alpha.
+pub fn rgba(r: f64, g: f64, b: f64, a: f64) -> Rgba {
+    Rgba { r: r / 255.0, g: g / 255.0, b: b / 255.0, a: a }
+}
+
+pub fn hexa(v: u64, a: f64) -> Rgba {
+    rgba(((v >> 16) & 255).to_f64(), ((v >> 8) & 255).to_f64(), (v & 255).to_f64(), a)
+}
+
+pub fn hex(v: u64) -> Rgba {
+    hexa(v, 1.0)
+}
+
+priv fn clampf(v: f64, lo: f64, hi: f64) -> f64 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+priv fn minf(a: f64, b: f64) -> f64 {
+    if a < b { a } else { b }
+}
+
+priv fn maxf(a: f64, b: f64) -> f64 {
+    if a > b { a } else { b }
+}
+
+priv fn absf(a: f64) -> f64 {
+    if a < 0.0 { 0.0 - a } else { a }
+}
+
+// ---- colour and state
+
+pub fn fill_color(c: Id, k: Rgba) needs { Mac } {
+    Mac.set_rgb_fill(c, k.r, k.g, k.b, k.a)
+}
+
+pub fn stroke_color(c: Id, k: Rgba) needs { Mac } {
+    Mac.set_rgb_stroke(c, k.r, k.g, k.b, k.a)
+}
+
+// Line caps and joins: round, as the page sets them wherever it strokes.
+pub fn round_lines(c: Id, w: f64) needs { Mac } {
+    Mac.set_line_width(c, w)
+    Mac.set_line_cap(c, 1)
+    Mac.set_line_join(c, 1)
+}
+
+pub fn alpha(c: Id, a: f64) needs { Mac } {
+    Mac.set_alpha(c, a)
+}
+
+// ---- paths (the context's current path; build, then fill, stroke or clip)
+
+pub fn circle_path(c: Id, x: f64, y: f64, r: f64) needs { Mac } {
+    Mac.add_ellipse(c, rect(x - r, y - r, 2.0 * r, 2.0 * r))
+}
+
+// canvas ellipse(): centre, radii, rotation; a whole turn
+pub fn ellipse_path(c: Id, cx: f64, cy: f64, rx: f64, ry: f64, rot: f64) needs { Mac } {
+    Mac.save(c)
+    Mac.translate(c, cx, cy)
+    Mac.rotate(c, rot)
+    Mac.scale(c, rx, ry)
+    Mac.add_ellipse(c, rect(-1.0, -1.0, 2.0, 2.0))
+    Mac.restore(c)
+}
+
+// canvas roundRect() with one radius per corner (top left, top right, bottom right, bottom left)
+pub fn round_rect_path(c: Id, x: f64, y: f64, w: f64, h: f64, tl: f64, tr: f64, br: f64, bl: f64) needs { Mac } {
+    let m = minf(w, h) / 2.0
+    let a = minf(tl, m)
+    let b = minf(tr, m)
+    let d = minf(br, m)
+    let e = minf(bl, m)
+    Mac.move_to(c, x + a, y)
+    Mac.arc_to(c, x + w, y, x + w, y + h, b)
+    Mac.arc_to(c, x + w, y + h, x, y + h, d)
+    Mac.arc_to(c, x, y + h, x, y, e)
+    Mac.arc_to(c, x, y, x + w, y, a)
+    Mac.close_path(c)
+}
+
+pub fn round_rect(c: Id, x: f64, y: f64, w: f64, h: f64, r: f64) needs { Mac } {
+    round_rect_path(c, x, y, w, h, r, r, r, r)
+}
+
+// A tapered capsule from (x0, y0) with radius r0 to (x1, y1) with radius r1: the arms, the legs, the wet streaks.
+pub fn limb_path(c: Id, x0: f64, y0: f64, r0: f64, x1: f64, y1: f64, r1: f64) needs { Mac } {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let l0 = dx.hypot(dy)
+    let l = if l0 == 0.0 { 1.0 } else { l0 }
+    let a = dy.atan2(dx)
+    let b = clampf((r0 - r1) / l, -1.0, 1.0).acos()
+    Mac.move_to(c, x1 + r1 * (a - b).cos(), y1 + r1 * (a - b).sin())
+    Mac.arc(c, x1, y1, r1, a - b, a + b, 0)
+    Mac.line_to(c, x0 + r0 * (a + b).cos(), y0 + r0 * (a + b).sin())
+    Mac.arc(c, x0, y0, r0, a + b, a - b + TAU, 0)
+    Mac.close_path(c)
+}
+
+pub fn fill_circle(c: Id, x: f64, y: f64, r: f64) needs { Mac } {
+    Mac.fill_ellipse(c, rect(x - r, y - r, 2.0 * r, 2.0 * r))
+}
+
+pub fn fill_ellipse(c: Id, cx: f64, cy: f64, rx: f64, ry: f64, rot: f64) needs { Mac } {
+    Mac.begin_path(c)
+    ellipse_path(c, cx, cy, rx, ry, rot)
+    Mac.fill_path(c)
+}
+
+pub fn fill_rr(c: Id, x: f64, y: f64, w: f64, h: f64, r: f64) needs { Mac } {
+    Mac.begin_path(c)
+    round_rect(c, x, y, w, h, r)
+    Mac.fill_path(c)
+}
+
+pub fn fill_box(c: Id, x: f64, y: f64, w: f64, h: f64) needs { Mac } {
+    Mac.fill_rect(c, rect(x, y, w, h))
+}
+
+// ---- gradients (made once, used many times)
+
+@derive(Copy) pub struct Stop { o: f64, k: Rgba }
+
+pub fn stop(o: f64, r: f64, g: f64, b: f64, a: f64) -> Stop {
+    Stop { o: o, k: rgba(r, g, b, a) }
+}
+
+pub fn gradient(cs: Id, stops: [Stop]) -> Id needs { Mac } {
+    let n = stops.len()
+    let comps: Vec<f64> = Vec.with_capacity(n * 4)
+    let locs: Vec<f64> = Vec.with_capacity(n)
+    for s in stops {
+        locs.push(s.o)
+        comps.push(s.k.r)
+        comps.push(s.k.g)
+        comps.push(s.k.b)
+        comps.push(s.k.a)
+    }
+    Mac.gradient(cs, comps.view_of(), locs.view_of(), n)
+}
+
+// Paints the gradient across the current clip, going on with its end colours past both ends.
+pub fn linear(c: Id, g: Id, x0: f64, y0: f64, x1: f64, y1: f64) needs { Mac } {
+    Mac.linear_gradient(c, g, point(x0, y0), point(x1, y1), 3)
+}
+
+// A radial gradient from the circle (x0, y0, r0) to (x1, y1, r1); `end` lets it go on past the outer circle.
+pub fn radial(c: Id, g: Id, x0: f64, y0: f64, r0: f64, x1: f64, y1: f64, r1: f64, end: bool) needs { Mac } {
+    Mac.radial_gradient(c, g, point(x0, y0), r0, point(x1, y1), r1, if end { 3 } else { 1 })
+}
+
+// ---- images and sprites
+
+// A context of w x h pixels whose memory belongs to Core Graphics.
+pub fn canvas(cs: Id, w: u64, h: u64) -> Id needs { Mac } {
+    Mac.bitmap(.None, w, h, 8, w * 4, cs, 8194)
+}
+
+// y-down from here on
+pub fn flipped(c: Id, h: u64) needs { Mac } {
+    Mac.translate(c, 0.0, h.to_f64())
+    Mac.scale(c, 1.0, -1.0)
+}
+
+// Draws an image upright into a y-down context.
+pub fn draw_img(c: Id, img: Id, x: f64, y: f64, w: f64, h: f64) needs { Mac } {
+    Mac.save(c)
+    Mac.translate(c, x, y + h)
+    Mac.scale(c, 1.0, -1.0)
+    Mac.draw_image(c, rect(0.0, 0.0, w, h), img)
+    Mac.restore(c)
+}
+
+// A picture made once: drawn into pixels at `d` pixels per unit, with its origin (ox, oy) inside it.
+@derive(Copy) pub struct Sprite { img: Id, ox: f64, oy: f64, w: f64, h: f64, d: f64 }
+
+pub struct Pen { ctx: Id, w: f64, h: f64, ox: f64, oy: f64, d: f64 }
+
+// Opens a context for a sprite of w x h units; draw with the page's numbers (origin at the sprite's origin).
+pub fn pen(cs: Id, w: f64, h: f64, ox: f64, oy: f64, d: f64) -> Pen needs { Mac } {
+    let pw = (w * d).ceil().to_u64()
+    let ph = (h * d).ceil().to_u64()
+    let c = canvas(cs, pw, ph)
+    flipped(c, ph)
+    Mac.scale(c, d, d)
+    Mac.translate(c, ox, oy)
+    Mac.set_quality(c, 3)
+    Pen { ctx: c, w: pw.to_f64() / d, h: ph.to_f64() / d, ox: ox, oy: oy, d: d }
+}
+
+pub fn Pen.finish(p: Pen) -> Sprite needs { Mac } {
+    let img = Mac.bitmap_image(p.ctx)
+    Mac.release(p.ctx)
+    Sprite { img: img, ox: p.ox, oy: p.oy, w: p.w, h: p.h, d: p.d }
+}
+
+pub fn put(c: Id, s: Sprite, x: f64, y: f64, a: f64) needs { Mac } {
+    if a != 1.0 { Mac.set_alpha(c, a) }
+    draw_img(c, s.img, x - s.ox, y - s.oy, s.w, s.h)
+    if a != 1.0 { Mac.set_alpha(c, 1.0) }
+}
+
+// A soft round glow: a radial gradient squashed to w x h.
+pub fn soft_sprite(cs: Id, d: f64, w: f64, h: f64, g: Id) -> Sprite needs { Mac } {
+    let p = pen(cs, w, h, w / 2.0, h / 2.0, d)
+    Mac.scale(p.ctx, 1.0, h / w)
+    Mac.save(p.ctx)
+    Mac.begin_path(p.ctx)
+    circle_path(p.ctx, 0.0, 0.0, w / 2.0)
+    Mac.clip(p.ctx)
+    radial(p.ctx, g, 0.0, 0.0, 0.0, 0.0, 0.0, w / 2.0, false)
+    Mac.restore(p.ctx)
+    p.finish()
+}
+
+// ---- random numbers: mulberry32, for the effects (the rules keep their own)
+
+@derive(Copy) pub struct Rng { s: u64 }
+
+pub fn Rng.next(mut r: Rng) -> f64 {
+    let a: u64 = (r.s + 1831565813) & 4294967295
+    r.s = a
+    let t1: u64 = ((a ^ (a >> 15)) * (a | 1)) & 4294967295
+    let t2: u64 = (t1 ^ (t1 + (((t1 ^ (t1 >> 7)) * (t1 | 61)) & 4294967295))) & 4294967295
+    let t3: u64 = (t2 ^ (t2 >> 14)) & 4294967295
+    t3.to_f64() / 4294967296.0
+}
+
+pub fn Rng.range(mut r: Rng, a: f64, b: f64) -> f64 {
+    a + r.next() * (b - a)
+}

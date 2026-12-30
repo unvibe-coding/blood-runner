@@ -1,0 +1,273 @@
+namespace bloodrunner
+
+// Every call into macOS: AppKit and Core Animation (messages), Core Graphics, Core Text and ImageIO (plain C).
+// All objects are handles of one kind: `Id`. The ones made by `alloc`, `Create` and `Copy` calls are ours to `release`.
+
+@repr(transparent) @derive(Copy) pub struct Id { priv raw: u64 }
+@repr(transparent) @derive(Copy) pub struct Sel { priv raw: u64 }
+@repr(C) @derive(Copy) pub struct Point { x: f64, y: f64 }
+@repr(C) @derive(Copy) pub struct Size { w: f64, h: f64 }
+@repr(C) @derive(Copy) pub struct Rect { o: Point, s: Size }
+@repr(C) @derive(Copy) pub struct Affine { a: f64, b: f64, c: f64, d: f64, tx: f64, ty: f64 }
+
+pub fn Id.same(a: Id, b: Id) -> bool {
+    a.raw == b.raw
+}
+
+pub fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+    Rect { o: Point { x: x, y: y }, s: Size { w: w, h: h } }
+}
+
+pub fn point(x: f64, y: f64) -> Point {
+    Point { x: x, y: y }
+}
+
+pub extern service Mac {
+    // ---- classes
+    @objc_class("NSApplication") fn k_app() -> Id
+    @objc_class("NSWindow") fn k_window() -> Id
+    @objc_class("NSString") fn k_string() -> Id
+    @objc_class("NSDate") fn k_date() -> Id
+    @objc_class("NSUserDefaults") fn k_defaults() -> Id
+    @objc_class("NSWorkspace") fn k_workspace() -> Id
+    @objc_class("NSScreen") fn k_screen() -> Id
+    @objc_class("NSBundle") fn k_bundle() -> Id
+    @objc_class("NSData") fn k_data() -> Id
+    @objc_class("NSURL") fn k_url() -> Id
+    @objc_class("NSDictionary") fn k_dict() -> Id
+    @objc_class("NSNumber") fn k_number() -> Id
+    @objc_class("NSEvent") fn k_event() -> Id
+    @objc_class("NSMenu") fn k_menu() -> Id
+    @objc_class("NSMenuItem") fn k_menu_item() -> Id
+    @objc_class("CALayer") fn k_layer() -> Id
+    @objc_class("CATransaction") fn k_transaction() -> Id
+
+    // ---- the rules: Blood's own exported functions (drip.blood), called through their C names
+    fn drip_init(mut s: [f64], seed: u32, wait: u32) = "drip_init"
+    fn drip_step(mut s: [f64], held: u32) = "drip_step"
+
+    // ---- every object
+    @objc("alloc") fn alloc(c: Id) -> Id
+    @objc("autorelease") fn autorelease(o: Id) -> Id
+    @objc("init") fn init(o: Id) -> Id
+    fn release(o: Id) = "CFRelease"
+    fn retain(o: Id) -> Id = "CFRetain"
+    fn pool_push() -> Id = "objc_autoreleasePoolPush"
+    fn pool_pop(p: Id) = "objc_autoreleasePoolPop"
+    fn selector(name: std.ffi.CStr) -> Sel = "sel_registerName"
+    fn dlsym(handle: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+
+    // ---- text and numbers
+    @objc("stringWithUTF8String:") fn nsstr(c: Id, s: std.ffi.CStr) -> Id
+    @objc("initWithBytes:length:encoding:") fn str_init(o: Id, b: [u8], enc: u64) -> Id
+    @objc("UTF8String") fn utf8(s: Id) -> std.ffi.CStr
+    @objc("numberWithDouble:") fn number(c: Id, v: f64) -> Id
+    @objc("numberWithLongLong:") fn number_i64(c: Id, v: i64) -> Id
+    @objc("stringWithContentsOfFile:encoding:error:") fn file_text(c: Id, p: Id, enc: u64, e: Option<Id>) -> Option<Id>
+    @objc("dictionaryWithObjects:forKeys:count:") fn dict(c: Id, @ptr vals: [Id], @ptr keys: [Id], n: u64) -> Id
+    @objc("dateWithTimeIntervalSinceNow:") fn date_in(c: Id, s: f64) -> Id
+    @objc("fileURLWithPath:") fn file_url(c: Id, path: Id) -> Id
+
+    // ---- application
+    @objc("sharedApplication") fn shared(c: Id) -> Id
+    @objc("setActivationPolicy:") fn set_policy(a: Id, p: i64) -> bool
+    @objc("finishLaunching") fn finish_launching(a: Id)
+    @objc("activateIgnoringOtherApps:") fn activate(a: Id, f: bool)
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next_event(a: Id, m: u64, d: Id, mode: Id, q: bool) -> Option<Id>
+    @objc("sendEvent:") fn send_event(a: Id, e: Id)
+    @objc("terminate:") fn terminate(a: Id, s: Option<Id>)
+    @objc("isActive") fn is_active(a: Id) -> bool
+    @objc("isHidden") fn app_hidden(a: Id) -> bool
+    @objc("setMainMenu:") fn set_main_menu(a: Id, m: Id)
+
+    // ---- menus
+    @objc("addItem:") fn menu_add(m: Id, i: Id)
+    @objc("setSubmenu:") fn item_submenu(i: Id, m: Id)
+    @objc("initWithTitle:action:keyEquivalent:") fn item_init(i: Id, t: Id, a: Option<Sel>, k: Id) -> Id
+    @objc("initWithTitle:") fn menu_init(m: Id, t: Id) -> Id
+    @objc("setKeyEquivalentModifierMask:") fn item_mask(i: Id, m: u64)
+
+    // ---- window
+    @objc("initWithContentRect:styleMask:backing:defer:") fn win_init(w: Id, move r: Rect, mask: u64, backing: u64, d: bool) -> Id
+    @objc("setTitle:") fn win_title(w: Id, s: Id)
+    @objc("makeKeyAndOrderFront:") fn win_front(w: Id, s: Option<Id>)
+    @objc("contentView") fn win_content(w: Id) -> Id
+    @objc("center") fn win_center(w: Id)
+    @objc("setReleasedWhenClosed:") fn win_released(w: Id, f: bool)
+    @objc("isVisible") fn win_visible(w: Id) -> bool
+    @objc("isMiniaturized") fn win_mini(w: Id) -> bool
+    @objc("isKeyWindow") fn win_key(w: Id) -> bool
+    @objc("occlusionState") fn win_occlusion(w: Id) -> u64
+    @objc("backingScaleFactor") fn win_scale(w: Id) -> f64
+    @objc("setBackgroundColor:") fn win_background(w: Id, c: Id)
+    @objc("performClose:") fn win_close(w: Id, s: Option<Id>)
+    @objc("windowNumber") fn win_number(w: Id) -> i64
+    @objc("screen") fn win_screen(w: Id) -> Option<Id>
+    @objc("setFrameOrigin:") fn win_origin(w: Id, move p: Point)
+    @objc("setWantsLayer:") fn view_wants_layer(v: Id, f: bool)
+    @objc("layer") fn view_layer(v: Id) -> Id
+    @objc("colorWithSRGBRed:green:blue:alpha:") fn ns_color(c: Id, r: f64, g: f64, b: f64, a: f64) -> Id
+    @objc_class("NSColor") fn k_color() -> Id
+
+    // ---- screen, settings, bundle
+    @objc("mainScreen") fn main_screen(c: Id) -> Id
+    @objc("visibleFrame") fn screen_visible(s: Id) -> Rect
+    @objc("maximumFramesPerSecond") fn screen_fps(s: Id) -> i64
+    @objc("backingScaleFactor") fn screen_scale(s: Id) -> f64
+    @objc("sharedWorkspace") fn workspace(c: Id) -> Id
+    @objc("accessibilityDisplayShouldReduceMotion") fn reduce_motion(w: Id) -> bool
+    @objc("standardUserDefaults") fn defaults(c: Id) -> Id
+    @objc("integerForKey:") fn get_int(d: Id, k: Id) -> i64
+    @objc("setInteger:forKey:") fn set_int(d: Id, v: i64, k: Id)
+    @objc("boolForKey:") fn get_bool(d: Id, k: Id) -> bool
+    @objc("setBool:forKey:") fn set_bool(d: Id, v: bool, k: Id)
+    @objc("synchronize") fn sync(d: Id) -> bool
+    @objc("mainBundle") fn main_bundle(c: Id) -> Id
+    @objc("pathForResource:ofType:") fn resource_path(b: Id, name: Id, ty: Id) -> Option<Id>
+    @objc("dataWithContentsOfFile:") fn file_data(c: Id, p: Id) -> Option<Id>
+
+    // ---- events
+    @objc("type") fn ev_type(e: Id) -> u64
+    @objc("keyCode") fn ev_key(e: Id) -> u16
+    @objc("modifierFlags") fn ev_mods(e: Id) -> u64
+    @objc("locationInWindow") fn ev_where(e: Id) -> Point
+    @objc("isARepeat") fn ev_repeat(e: Id) -> bool
+    @objc("window") fn ev_window(e: Id) -> Option<Id>
+    @objc("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:") fn key_event(c: Id, t: u64, move at: Point, mods: u64, ts: f64, win: i64, ctx: Option<Id>, ch: Id, ch2: Id, rep: bool, code: u16) -> Id
+    @objc("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:") fn mouse_event(c: Id, t: u64, move at: Point, mods: u64, ts: f64, win: i64, ctx: Option<Id>, n: i64, clicks: i64, p: f32) -> Id
+    @objc("postEvent:atStart:") fn post_event(a: Id, e: Id, front: bool)
+    @objc("miniaturize:") fn win_miniaturize(w: Id, s: Option<Id>)
+    @objc("deminiaturize:") fn win_deminiaturize(w: Id, s: Option<Id>)
+    @objc("frame") fn win_frame(w: Id) -> Rect
+
+    // ---- Core Animation
+    @objc("setFrame:") fn l_frame(l: Id, move r: Rect)
+    @objc("frame") fn l_frame_get(l: Id) -> Rect
+    @objc("setBounds:") fn l_bounds(l: Id, move r: Rect)
+    @objc("setPosition:") fn l_position(l: Id, move p: Point)
+    @objc("setAnchorPoint:") fn l_anchor(l: Id, move p: Point)
+    @objc("setContents:") fn l_contents(l: Id, i: Option<Id>)
+    @objc("setOpacity:") fn l_opacity(l: Id, a: f32)
+    @objc("setHidden:") fn l_hidden(l: Id, f: bool)
+    @objc("setMasksToBounds:") fn l_masks(l: Id, f: bool)
+    @objc("setBackgroundColor:") fn l_background(l: Id, c: Id)
+    @objc("addSublayer:") fn l_add(l: Id, s: Id)
+    @objc("removeFromSuperlayer") fn l_remove(l: Id)
+    @objc("setMagnificationFilter:") fn l_mag(l: Id, f: Id)
+    @objc("setMinificationFilter:") fn l_min(l: Id, f: Id)
+    @objc("setContentsCenter:") fn l_center(l: Id, move r: Rect)
+    @objc("setContentsScale:") fn l_cscale(l: Id, s: f64)
+    @objc("setAffineTransform:") fn l_transform(l: Id, move t: Affine)
+    @objc("renderInContext:") fn l_render(l: Id, c: Id)
+    @objc("setAllowsEdgeAntialiasing:") fn l_edges(l: Id, f: bool)
+    @objc("begin") fn tx_begin(c: Id)
+    @objc("commit") fn tx_commit(c: Id)
+    @objc("flush") fn tx_flush(c: Id)
+    @objc("setDisableActions:") fn tx_no_actions(c: Id, f: bool)
+
+    // ---- Core Graphics: contexts and images
+    fn cs_named(name: Id) -> Id = "CGColorSpaceCreateWithName"
+    fn bitmap(@ptr data: Option<[u8]>, w: u64, h: u64, bpc: u64, row: u64, cs: Id, info: u32) -> Id = "CGBitmapContextCreate"
+    fn bitmap_image(c: Id) -> Id = "CGBitmapContextCreateImage"
+    fn save(c: Id) = "CGContextSaveGState"
+    fn restore(c: Id) = "CGContextRestoreGState"
+    fn translate(c: Id, x: f64, y: f64) = "CGContextTranslateCTM"
+    fn scale(c: Id, x: f64, y: f64) = "CGContextScaleCTM"
+    fn rotate(c: Id, a: f64) = "CGContextRotateCTM"
+    fn concat(c: Id, move t: Affine) = "CGContextConcatCTM"
+    fn begin_path(c: Id) = "CGContextBeginPath"
+    fn move_to(c: Id, x: f64, y: f64) = "CGContextMoveToPoint"
+    fn line_to(c: Id, x: f64, y: f64) = "CGContextAddLineToPoint"
+    fn quad_to(c: Id, cx: f64, cy: f64, x: f64, y: f64) = "CGContextAddQuadCurveToPoint"
+    fn curve_to(c: Id, c1x: f64, c1y: f64, c2x: f64, c2y: f64, x: f64, y: f64) = "CGContextAddCurveToPoint"
+    fn arc(c: Id, x: f64, y: f64, r: f64, a0: f64, a1: f64, clockwise: i32) = "CGContextAddArc"
+    fn arc_to(c: Id, x1: f64, y1: f64, x2: f64, y2: f64, r: f64) = "CGContextAddArcToPoint"
+    fn add_ellipse(c: Id, move r: Rect) = "CGContextAddEllipseInRect"
+    fn add_rect(c: Id, move r: Rect) = "CGContextAddRect"
+    fn close_path(c: Id) = "CGContextClosePath"
+    fn fill_path(c: Id) = "CGContextFillPath"
+    fn eo_fill_path(c: Id) = "CGContextEOFillPath"
+    fn stroke_path(c: Id) = "CGContextStrokePath"
+    fn clip(c: Id) = "CGContextClip"
+    fn eo_clip(c: Id) = "CGContextEOClip"
+    fn fill_rect(c: Id, move r: Rect) = "CGContextFillRect"
+    fn clear_rect(c: Id, move r: Rect) = "CGContextClearRect"
+    fn fill_ellipse(c: Id, move r: Rect) = "CGContextFillEllipseInRect"
+    fn set_rgb_fill(c: Id, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBFillColor"
+    fn set_rgb_stroke(c: Id, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBStrokeColor"
+    fn clip_rect(c: Id, move r: Rect) = "CGContextClipToRect"
+    fn stroke_to_path(c: Id) = "CGContextReplacePathWithStrokedPath"
+    fn crop(i: Id, move r: Rect) -> Option<Id> = "CGImageCreateWithImageInRect"
+    fn set_fill_space(c: Id, cs: Id) = "CGContextSetFillColorSpace"
+    fn set_stroke_space(c: Id, cs: Id) = "CGContextSetStrokeColorSpace"
+    fn set_fill(c: Id, @ptr comps: [f64]) = "CGContextSetFillColor"
+    fn set_stroke(c: Id, @ptr comps: [f64]) = "CGContextSetStrokeColor"
+    fn set_line_width(c: Id, w: f64) = "CGContextSetLineWidth"
+    fn set_line_cap(c: Id, v: i32) = "CGContextSetLineCap"
+    fn set_line_join(c: Id, v: i32) = "CGContextSetLineJoin"
+    fn set_alpha(c: Id, a: f64) = "CGContextSetAlpha"
+    fn set_blend(c: Id, m: i32) = "CGContextSetBlendMode"
+    fn set_aa(c: Id, f: bool) = "CGContextSetShouldAntialias"
+    fn set_quality(c: Id, q: i32) = "CGContextSetInterpolationQuality"
+    fn set_shadow(c: Id, move off: Size, blur: f64, color: Id) = "CGContextSetShadowWithColor"
+    fn draw_image(c: Id, move r: Rect, i: Id) = "CGContextDrawImage"
+    fn gradient(cs: Id, @ptr comps: [f64], @ptr locs: [f64], n: u64) -> Id = "CGGradientCreateWithColorComponents"
+    fn linear_gradient(c: Id, g: Id, move a: Point, move b: Point, opts: u32) = "CGContextDrawLinearGradient"
+    fn radial_gradient(c: Id, g: Id, move a: Point, ra: f64, move b: Point, rb: f64, opts: u32) = "CGContextDrawRadialGradient"
+    fn cg_color(cs: Id, @ptr comps: [f64]) -> Id = "CGColorCreate"
+    fn now() -> f64 = "CACurrentMediaTime"
+    fn rusage(who: i32, @ptr buf: [u64]) -> i32 = "getrusage"
+    fn task_self() -> u32 = "mach_task_self"
+    fn task_info(t: u32, flavor: u32, @ptr info: [u64], mut count: u32) -> i32 = "task_info"
+
+    // ---- IOSurface: pixels the GPU shows without a copy
+    fn surface_new(props: Id) -> Option<Id> = "IOSurfaceCreate"
+    fn surface_lock(s: Id, opts: u32, seed: u64) -> i32 = "IOSurfaceLock"
+    fn surface_unlock(s: Id, opts: u32, seed: u64) -> i32 = "IOSurfaceUnlock"
+    fn surface_base(s: Id) -> u64 = "IOSurfaceGetBaseAddress"
+    fn surface_row(s: Id) -> u64 = "IOSurfaceGetBytesPerRow"
+    fn surface_value(s: Id, key: Id, v: Id) = "IOSurfaceSetValue"
+    fn cs_plist(cs: Id) -> Id = "CGColorSpaceCopyPropertyList"
+    fn bitmap_at(data: u64, w: u64, h: u64, bpc: u64, row: u64, cs: Id, info: u32) -> Id = "CGBitmapContextCreate"
+    fn memset(p: u64, c: i32, n: u64) -> u64 = "memset"
+
+    // ---- Core Text
+    fn font_descriptor(data: Id) -> Option<Id> = "CTFontManagerCreateFontDescriptorFromData"
+    fn font_variation(d: Id, axis: Id, v: f64) -> Id = "CTFontDescriptorCreateCopyWithVariation"
+    fn font_make(d: Id, size: f64, m: Option<Id>) -> Id = "CTFontCreateWithFontDescriptor"
+    fn font_system(kind: i32, size: f64, lang: Option<Id>) -> Id = "CTFontCreateUIFontForLanguage"
+    fn font_descriptor_of(f: Id) -> Id = "CTFontCopyFontDescriptor"
+    fn font_ascent(f: Id) -> f64 = "CTFontGetAscent"
+    fn font_descent(f: Id) -> f64 = "CTFontGetDescent"
+    fn attributed(alloc: Option<Id>, s: Id, attrs: Id) -> Id = "CFAttributedStringCreate"
+    fn line_make(a: Id) -> Id = "CTLineCreateWithAttributedString"
+    fn line_width(l: Id, mut asc: f64, mut desc: f64, mut lead: f64) -> f64 = "CTLineGetTypographicBounds"
+    fn line_draw(l: Id, c: Id) = "CTLineDraw"
+    fn text_position(c: Id, x: f64, y: f64) = "CGContextSetTextPosition"
+    fn text_matrix(c: Id, move t: Affine) = "CGContextSetTextMatrix"
+    fn text_mode(c: Id, m: i32) = "CGContextSetTextDrawingMode"
+
+    // ---- ImageIO
+    fn png_target(url: Id, kind: Id, n: u64, opts: Option<Id>) -> Option<Id> = "CGImageDestinationCreateWithURL"
+    fn png_add(d: Id, i: Id, props: Option<Id>) = "CGImageDestinationAddImage"
+    fn png_finish(d: Id) -> bool = "CGImageDestinationFinalize"
+}
+
+// An autoreleased NSString from Blood text.
+pub fn nsstring(s: str) -> Id needs { Mac } {
+    let b: [u8] = s
+    Mac.autorelease(Mac.str_init(Mac.alloc(Mac.k_string()), b, 4))
+}
+
+// Writes an image as a PNG file.
+pub fn write_png(img: Id, path: str) -> bool needs { Mac } {
+    let url = Mac.file_url(Mac.k_url(), nsstring(path))
+    if Mac.png_target(url, nsstring("public.png"), 1, .None) is .Some(d) {
+        Mac.png_add(d, img, .None)
+        let ok = Mac.png_finish(d)
+        Mac.release(d)
+        ok
+    } else {
+        false
+    }
+}

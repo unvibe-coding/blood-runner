@@ -1,0 +1,243 @@
+namespace bloodrunner
+
+// The program: reads the command line, opens the window and runs the loop; or, with --shots, plays a recorded run without a window
+// and writes pictures. See play.blood for the other two (--shots, --bench, --selftest).
+
+const KEY_SPACE: u64 = 49
+const KEY_UP: u64 = 126
+const KEY_M: u64 = 46
+const KEY_Q: u64 = 12
+const KEY_W: u64 = 13
+const CMD: u64 = 1048576
+const ALL_EVENTS: u64 = 18446744073709551615
+
+pub fn new_seed() -> u64 needs { Mac } {
+    (((Mac.now() * 1000.0).to_u64() & 4294967295) * 2654435761) & 4294967295
+}
+
+pub fn load_best() -> u64 needs { Mac } {
+    Mac.get_int(Mac.defaults(Mac.k_defaults()), nsstring("best")).to_u64()
+}
+
+pub fn save_best(n: u64) needs { Mac } {
+    let d = Mac.defaults(Mac.k_defaults())
+    Mac.set_int(d, n.to_i64(), nsstring("best"))
+    let _ = Mac.sync(d)
+}
+
+pub fn load_muted() -> bool needs { Mac } {
+    Mac.get_bool(Mac.defaults(Mac.k_defaults()), nsstring("muted"))
+}
+
+pub fn Game.set_mute(mut g: Game, m: bool) needs { Mac } {
+    g.muted = m
+    g.hud.set_muted(m)
+    if g.keep {
+        let d = Mac.defaults(Mac.k_defaults())
+        Mac.set_bool(d, m, nsstring("muted"))
+        let _ = Mac.sync(d)
+    }
+}
+
+// ---- the window
+
+// The size of the window's content: 450 x 800, or the same shape smaller on a small screen.
+pub fn window_size() -> Size needs { Mac } {
+    let vis = Mac.screen_visible(Mac.main_screen(Mac.k_screen()))
+    if vis.s.h < 840.0 {
+        let h = (vis.s.h - 60.0).floor()
+        Size { w: (h * 9.0 / 16.0).floor(), h: h }
+    } else {
+        Size { w: 450.0, h: 800.0 }
+    }
+}
+
+pub fn make_window(sz: Size) -> Id needs { Mac } {
+    let win = Mac.win_init(Mac.alloc(Mac.k_window()), rect(0.0, 0.0, sz.w, sz.h), 7, 2, false)
+    Mac.win_released(win, false)
+    Mac.win_title(win, nsstring("Blood Runner"))
+    Mac.win_background(win, Mac.ns_color(Mac.k_color(), 0.106, 0.016, 0.063, 1.0))
+    Mac.win_center(win)
+    win
+}
+
+// The menu bar has one menu with Quit, which also gives Cmd+Q when the loop is not the one to see the key.
+pub fn make_menu(app: Id) needs { Mac } {
+    let bar = Mac.init(Mac.alloc(Mac.k_menu()))
+    let top = Mac.init(Mac.alloc(Mac.k_menu_item()))
+    Mac.menu_add(bar, top)
+    let sub = Mac.menu_init(Mac.alloc(Mac.k_menu()), nsstring("Blood Runner"))
+    let quit = Mac.item_init(Mac.alloc(Mac.k_menu_item()), nsstring("Quit Blood Runner"), .Some(Mac.selector(c"terminate:")), nsstring("q"))
+    Mac.menu_add(sub, quit)
+    Mac.item_submenu(top, sub)
+    Mac.set_main_menu(app, bar)
+}
+
+// ---- input
+
+// One event from the queue. Returns whether the game used it (otherwise the system gets it: title bar, close button, ...).
+pub fn handle(mut g: Game, e: Id, win: Id) -> bool needs { Mac } {
+    let t = Mac.ev_type(e)
+    if t == 10 || t == 11 {
+        let k = Mac.ev_key(e).to_u64()
+        let cmd = (Mac.ev_mods(e) & CMD) != 0
+        if t == 10 && cmd && (k == KEY_Q || k == KEY_W) {
+            g.quit = true
+        } else if cmd {
+            return false // the other menu keys stay the system's
+        } else if k == KEY_SPACE || k == KEY_UP {
+            let was = g.is_held()
+            if t == 10 {
+                if k == KEY_SPACE { g.down_space = true } else { g.down_up = true }
+                if !was { g.press() }
+            } else {
+                if k == KEY_SPACE { g.down_space = false } else { g.down_up = false }
+                g.release_check()
+            }
+        } else if k == KEY_M && t == 10 && !Mac.ev_repeat(e) {
+            g.set_mute(!g.muted)
+        }
+        return true // never to the system: it would beep at keys nobody wants
+    }
+    if t == 1 || t == 2 {
+        let inside = if Mac.ev_window(e) is .Some(w) { w.same(win) } else { false }
+        if !inside { return false }
+        let at = Mac.ev_where(e)
+        if at.y > g.v.h && !(t == 2 && (g.down_ptr || g.mute_hit)) { return false } // the title bar; but a press that began in the game ends anywhere
+        let x = at.x
+        let y = g.v.h - at.y
+        if t == 1 {
+            if g.hud.on_mute(x, y) {
+                g.hud.set_mute_down(true)
+                g.mute_hit = true
+            } else {
+                let was = g.is_held()
+                g.down_ptr = true
+                if !was { g.press() }
+            }
+        } else {
+            if g.mute_hit {
+                g.mute_hit = false
+                g.hud.set_mute_down(false)
+                if g.hud.on_mute(x, y) { g.set_mute(!g.muted) }
+            } else {
+                g.down_ptr = false
+                g.release_check()
+            }
+        }
+        return true
+    }
+    false
+}
+
+// Waits for events until `until` (CACurrentMediaTime), then takes whatever else is queued. Returns at once when `until` has passed.
+pub fn pump(mut g: Game, app: Id, win: Id, until: f64) needs { Mac } {
+    let mode = nsstring("kCFRunLoopDefaultMode")
+    let wait = until - Mac.now()
+    let first = Mac.next_event(app, ALL_EVENTS, Mac.date_in(Mac.k_date(), if wait > 0.0 { wait } else { 0.0 }), mode, true)
+    let cur = first
+    while cur is .Some(e) {
+        if !handle(mut g, e, win) { Mac.send_event(app, e) }
+        cur = Mac.next_event(app, ALL_EVENTS, Mac.date_in(Mac.k_date(), 0.0), mode, true)
+    }
+}
+
+// ---- the loop
+
+// Whether the window is on screen and in front: a run only goes on while it is.
+pub fn showing(win: Id) -> bool needs { Mac } {
+    Mac.win_visible(win) && !Mac.win_mini(win) && Mac.win_key(win) && (Mac.win_occlusion(win) & 2) != 0
+}
+
+// The same for the test runs, which are often started with other windows in front of this one: only a hidden or minimised window stops them.
+pub fn showing_test(win: Id) -> bool needs { Mac } {
+    Mac.win_visible(win) && !Mac.win_mini(win)
+}
+
+// Closed: gone from the screen, not minimised and not just hidden with the whole app.
+pub fn closed(app: Id, win: Id) -> bool needs { Mac } {
+    !Mac.win_visible(win) && !Mac.win_mini(win) && !Mac.app_hidden(app)
+}
+
+pub struct Stats {
+    ms: Vec<f64> // the CPU time of each frame
+    late: u64
+    frames: u64
+    last: f64 // when the next memory line is due (bench)
+    hidden: u64 // loops spent with the window not showing
+    buf: Vec<u64> // for `usage`
+    ru: Vec<u64>
+}
+
+pub fn Stats.new() -> Stats {
+    Stats { ms: [], late: 0, frames: 0, last: 0.0, hidden: 0, buf: Vec.filled(12, 0), ru: Vec.filled(18, 0) }
+}
+
+// The loop of a window run. `au` is the player of --bench and --selftest (it looks at the game before each frame); `st` collects the bench numbers.
+pub fn run_window(mut g: Game, app: Id, win: Id, mut au: Auto, mut st: Stats) needs { Mac, std.sys.Stdio } {
+    let fps = Mac.screen_fps(Mac.main_screen(Mac.k_screen())).to_f64()
+    let interval = 1.0 / (if fps >= 30.0 { fps } else { 60.0 })
+    let t0 = Mac.now()
+    let due = t0
+    let last = t0
+    let active = true
+    let rm_at = t0
+    loop {
+        let pool = Mac.pool_push()
+        pump(mut g, app, win, due)
+        let now = Mac.now()
+        if g.quit || closed(app, win) { Mac.pool_pop(pool); break }
+        if now >= rm_at {
+            g.set_rm(Mac.reduce_motion(Mac.workspace(Mac.k_workspace())))
+            rm_at = now + 1.0
+        }
+        let on = if au.kind == 0 { showing(win) } else { showing_test(win) }
+        if !on {
+            if active { g.pause() }
+            st.hidden += 1
+            active = false
+            last = now
+            due = now + 0.1
+            au.tick(mut g, win, app, now - t0)
+            Mac.pool_pop(pool)
+            if g.quit || au.done { break }
+            continue
+        }
+        active = true
+        if now >= due {
+            let dt = now - last
+            last = now
+            g.clock = now - t0
+            au.tick(mut g, win, app, g.clock)
+            g.frame(if dt < 0.1 { dt } else { 0.1 })
+            let spent = Mac.now() - now
+            if au.kind == BENCH {
+                if st.frames > 0 {
+                    st.ms.push(spent * 1000.0)
+                    if dt > interval * 1.5 { st.late += 1 }
+                }
+                st.frames += 1
+            }
+            if au.kind == BENCH && now >= st.last {
+                st.last = now + 2.0
+                std.sys.Stdio.eprintln("bench: at ${(now - t0).round()} s memory ${usage(st.buf, st.ru).rss / 1024} KB")
+            }
+            due += interval
+            if due < Mac.now() - interval { due = Mac.now() } // far behind: do not catch up
+        }
+        Mac.pool_pop(pool)
+        if au.done { break }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    provide { Mac, std.Unsafe } {
+        let a = std.os.args()
+        let pool = Mac.pool_push()
+        let at: i64 = -1
+        for i in 0..a.len() { if a[i] == "--shots" { at = i.to_i64() } }
+        let code = if at >= 0 { shots(a, at.to_u64()) } else { window_main(a) }
+        Mac.pool_pop(pool)
+        code
+    }
+}

@@ -1,0 +1,349 @@
+namespace bloodrunner
+
+// The wet caps on the pillars, built the way the page builds them: plain shapes (a rounded band and, every so often, a stem with a
+// circle at its end) as 0/1 coverage, three box blurs, alpha = 22 a - 9, then tinted with the wet gradient. Units are the page's
+// picture pixels / 3. A cap is built before it comes on screen, one per frame at most.
+
+const CT: f64 = 18.0 // band thickness
+const CR: f64 = 9.0 // its end radius
+const CM: f64 = 4.0 // margin round a cap
+const ST: f64 = 8.0 // where the stems start
+const SIG: f64 = 3.0 // the blur's sigma
+
+// the start pillar grows while waiting: pieces fixed to the world, plus an end piece
+const PW: f64 = 80.0 // piece width
+const PAD: f64 = 4.0
+const EW: f64 = 72.0 // end piece width
+const NV: u64 = 12 // variants
+const SH: f64 = 76.0 // strip height
+const GUARD: f64 = 12.0 // guard for the blur
+const SM: f64 = 13.0 // stems' distance to a piece edge
+
+@derive(Copy) pub struct Stem { x: f64, l: f64, r: f64, g: bool }
+@derive(Copy) pub struct Drip { cx: f64, tip: f64, rb: f64, g: bool }
+
+pub struct Cap {
+    img: Option<Id>
+    pw: f64 // pixels
+    ph: f64
+    w: i64 // the pillar's width it was built for
+    d: f64
+    drips: Vec<Drip>
+    ver: u64 // counts the images built, so the layer knows to take the new one
+}
+
+pub struct Pieces { strip: Id, end: Id, sw: f64, sh: f64, ew: f64, eh: f64, cell: f64, d: f64 }
+
+pub struct Caps {
+    caps: Vec<Cap>
+    pieces: Option<Pieces>
+    a: Vec<f64> // the blur's scratch arrays, sized once for the widest cap
+    b: Vec<f64>
+    col: Vec<f64>
+    px: Vec<u8>
+    wet: Id // the wet gradient
+    base: Rgba
+}
+
+pub fn Caps.new(cs: Id) -> Caps needs { Mac } {
+    let n: u64 = 2400 * 220
+    let caps: Vec<Cap> = []
+    for _i in 0..12 {
+        caps.push(Cap { img: .None, pw: 0.0, ph: 0.0, w: -1, d: 1.0, drips: [], ver: 0 })
+    }
+    Caps {
+        caps: caps,
+        pieces: .None,
+        a: Vec.filled(n, 0.0),
+        b: Vec.filled(n, 0.0),
+        col: Vec.filled(2400, 0.0),
+        px: Vec.filled(n * 4, 0),
+        wet: gradient(cs, [stop(0.0, 255.0, 59.0, 70.0, 1.0), stop(1.0, 176.0, 4.0, 36.0, 1.0)]),
+        base: hex(0xd0142f),
+    }
+}
+
+priv fn jsround(x: f64) -> f64 {
+    (x + 0.5).floor()
+}
+
+// the cap's coverage for one row: 1 from xa to xb
+priv fn row(mut k: Caps, wd: u64, ht: u64, y: f64, xa0: f64, xb0: f64) {
+    let xa = if jsround(xa0) < 0.0 { 0.0 } else { jsround(xa0) }
+    let xb = if jsround(xb0) > wd.to_f64() { wd.to_f64() } else { jsround(xb0) }
+    if y >= 0.0 && y < ht.to_f64() && xb > xa {
+        let o = y.to_u64() * wd
+        let i = xa.to_u64()
+        let e = xb.to_u64()
+        while i < e {
+            k.a[o + i] = 1.0
+            i += 1
+        }
+    }
+}
+
+priv fn paint_rect(mut k: Caps, wd: u64, ht: u64, d: f64, x0: f64, y0: f64, x1: f64, y1: f64) {
+    let o = CM * d
+    let y = jsround(y0 * d + o)
+    let e = jsround(y1 * d + o)
+    while y < e {
+        row(mut k, wd, ht, y, x0 * d + o, x1 * d + o)
+        y += 1.0
+    }
+}
+
+priv fn paint_disc(mut k: Caps, wd: u64, ht: u64, d: f64, cx0: f64, cy0: f64, r0: f64) {
+    let cx = cx0 * d + CM * d
+    let cy = cy0 * d + CM * d
+    let r = r0 * d
+    let y = (cy - r).floor()
+    let e = (cy + r).ceil()
+    while y <= e {
+        let q = r * r - (y + 0.5 - cy) * (y + 0.5 - cy)
+        let h = (if q < 0.0 { 0.0 } else { q }).sqrt()
+        row(mut k, wd, ht, y, cx - h, cx + h)
+        y += 1.0
+    }
+}
+
+// the plain shapes as coverage; the blur takes care of the edges
+priv fn paint(mut k: Caps, wd: u64, ht: u64, d: f64, w: f64, st: [Stem], rl: bool, rr: bool, ext: f64) {
+    paint_rect(mut k, wd, ht, d, if rl { CR } else { 0.0 - ext }, 0.0, if rr { w - CR } else { w + ext }, CT)
+    if rl { paint_disc(mut k, wd, ht, d, CR, CR, CR) }
+    if rr { paint_disc(mut k, wd, ht, d, w - CR, CR, CR) }
+    for m in st {
+        paint_rect(mut k, wd, ht, d, m.x - m.r * 0.62, ST, m.x + m.r * 0.62, ST + m.l)
+        paint_disc(mut k, wd, ht, d, m.x, ST + m.l + 1.33, m.r)
+    }
+}
+
+// One box blur of k.a (in place, result back in k.a): horizontal into k.b, then vertical, zero outside.
+priv fn box(mut k: Caps, wd: u64, ht: u64, r: u64) {
+    let inv = 1.0 / (2 * r + 1).to_f64()
+    for y in 0..ht {
+        let o = y * wd
+        let t: f64 = 0.0
+        let i: u64 = 0
+        while i <= r && i < wd {
+            t += k.a[o + i]
+            i += 1
+        }
+        for x in 0..wd {
+            k.b[o + x] = t
+            if x + r + 1 < wd { t += k.a[o + x + r + 1] }
+            if x >= r { t -= k.a[o + x - r] }
+        }
+    }
+    for x in 0..wd {
+        let t: f64 = 0.0
+        let i: u64 = 0
+        while i <= r && i < ht {
+            t += k.b[i * wd + x]
+            i += 1
+        }
+        k.col[x] = t
+    }
+    let ii = inv * inv
+    for y in 0..ht {
+        let o = y * wd
+        let has_a = y + r + 1 < ht
+        let has_b = y >= r
+        let oa = (y + r + 1) * wd
+        let ob = if has_b { (y - r) * wd } else { 0 }
+        for x in 0..wd {
+            k.a[o + x] = k.col[x] * ii
+            if has_a { k.col[x] += k.b[oa + x] }
+            if has_b { k.col[x] -= k.b[ob + x] }
+        }
+    }
+}
+
+// the band, the stems and the circles with the wet gradient, over what is already there
+priv fn tint_shapes(k: Caps, c: Id, w: f64, st: [Stem], rl: bool, rr: bool, ext: f64) needs { Mac } {
+    let x0 = if rl { 0.0 } else { 0.0 - ext }
+    let ww = w + (if rl { 0.0 } else { ext }) + (if rr { 0.0 } else { ext })
+    Mac.save(c)
+    Mac.begin_path(c)
+    round_rect_path(c, x0, 0.0, ww, CT, if rl { CR } else { 0.0 }, if rr { CR } else { 0.0 }, if rr { CR } else { 0.0 }, if rl { CR } else { 0.0 })
+    Mac.clip(c)
+    linear(c, k.wet, 0.0, 0.0, 0.0, CT)
+    Mac.restore(c)
+    for m in st {
+        let cy = ST + m.l + 1.33
+        Mac.save(c)
+        Mac.begin_path(c)
+        round_rect(c, m.x - m.r * 0.62, ST, m.r * 1.24, m.l, m.r * 0.6)
+        Mac.clip(c)
+        linear(c, k.wet, 0.0, ST, 0.0, ST + m.l)
+        Mac.restore(c)
+        Mac.save(c)
+        Mac.begin_path(c)
+        circle_path(c, m.x, cy, m.r)
+        Mac.clip(c)
+        linear(c, k.wet, 0.0, cy - m.r, 0.0, cy + m.r)
+        Mac.restore(c)
+    }
+}
+
+// The melted, tinted cap as an image of wd x ht pixels (None if it did not fit the scratch space).
+priv fn goo(mut k: Caps, cs: Id, wd: u64, ht: u64, d: f64, w: f64, st: [Stem], rl: bool, rr: bool, ext: f64, h0: f64, h1: f64) -> Option<Id> needs { Mac } {
+    let n = wd * ht
+    if n > k.a.len() || wd > k.col.len() { return .None }
+    for i in 0..n { k.a[i] = 0.0 }
+    paint(mut k, wd, ht, d, w, st, rl, rr, ext)
+    let r = (SIG * d - 0.5).round().to_u64()
+    for _p in 0..3 { box(mut k, wd, ht, if r < 1 { 1 } else { r }) }
+    for i in 0..n {
+        let v = 22.0 * k.a[i] - 9.0
+        k.px[4 * i] = 0
+        k.px[4 * i + 1] = 0
+        k.px[4 * i + 2] = 0
+        k.px[4 * i + 3] = if v <= 0.0 { 0 } else if v >= 1.0 { 255 } else { (v * 255.0).to_u8() }
+    }
+    let c = Mac.bitmap(.Some(k.px.view_of()), wd, ht, 8, wd * 4, cs, 8194)
+    flipped(c, ht)
+    // the tint is drawn at an eighth of the size and enlarged: that softens the shapes' edges into one another
+    let tw = (wd.to_f64() / 8.0).ceil()
+    let th = (ht.to_f64() / 8.0).ceil()
+    let t = canvas(cs, tw.to_u64(), th.to_u64())
+    flipped(t, th.to_u64())
+    fill_color(t, k.base)
+    Mac.fill_rect(t, rect(0.0, 0.0, tw, th))
+    Mac.translate(t, CM * d / 8.0, CM * d / 8.0)
+    Mac.scale(t, d / 8.0, d / 8.0)
+    tint_shapes(k, t, w, st, rl, rr, ext)
+    let tint = Mac.bitmap_image(t)
+    Mac.release(t)
+    Mac.set_blend(c, 18)
+    draw_img(c, tint, 0.0, 0.0, wd.to_f64(), ht.to_f64())
+    Mac.release(tint)
+    Mac.set_blend(c, 0)
+    highlight(c, d, h0, h1)
+    let img = Mac.bitmap_image(c)
+    Mac.release(c)
+    .Some(img)
+}
+
+// A pale line along the top of the cap.
+priv fn highlight(c: Id, d: f64, x0: f64, x1: f64) needs { Mac } {
+    Mac.translate(c, CM * d, CM * d)
+    Mac.scale(c, d, d)
+    stroke_color(c, rgba(255.0, 157.0, 138.0, 0.85))
+    round_lines(c, 2.2)
+    Mac.begin_path(c)
+    Mac.move_to(c, x0, 5.0)
+    Mac.line_to(c, x1, 5.0)
+    Mac.stroke_path(c)
+}
+
+// stems along a stretch: 34..80 px apart, 20..140 long, r 11..24 (the page's picture px / 3)
+priv fn stems(mut r: Rng, from: f64, to: f64) -> Vec<Stem> {
+    let out: Vec<Stem> = []
+    let x = from
+    while x < to {
+        let l = 6.7 + r.next() * 40.0
+        let rr = 3.7 + r.next() * 4.3
+        let g = r.next() < 0.17
+        out.push(Stem { x: x, l: l, r: rr, g: g })
+        x += 11.3 + r.next() * 15.3
+    }
+    out
+}
+
+priv fn stem_bottom(m: Stem) -> f64 {
+    ST + m.l + 1.33 + m.r
+}
+
+pub fn cap_d(d: f64) -> f64 {
+    if d < 2.6 { d } else { 2.6 } // the melting runs at most at 2.6 pixels per unit: it is the costly part
+}
+
+// Builds the cap of pillar i for width rw (pixels per unit d).
+pub fn Caps.build(mut k: Caps, cs: Id, i: u64, rw: i64, d0: f64) needs { Mac } {
+    let d = cap_d(d0)
+    let r = Rng { s: (i * 7919 + rw.to_u64() * 104729) & 4294967295 }
+    let st = stems(mut r, 13.3, rw.to_f64() - 10.0)
+    let bot = CT
+    for m in st {
+        if stem_bottom(m) > bot { bot = stem_bottom(m) }
+    }
+    let wd = ((rw.to_f64() + 2.0 * CM) * d).ceil().to_u64()
+    let ht = ((bot + 2.0 * CM) * d).ceil().to_u64()
+    if k.caps[i].img is .Some(old) { Mac.release(old) }
+    k.caps[i].img = .None
+    k.caps[i].drips = []
+    k.caps[i].w = rw
+    k.caps[i].ver += 1
+    let w = rw.to_f64()
+    if goo(mut k, cs, wd, ht, d, w, st, true, true, 0.0, CR + 1.0, w - CR - 1.0) is .Some(g) {
+        k.caps[i].img = .Some(g)
+        k.caps[i].pw = wd.to_f64()
+        k.caps[i].ph = ht.to_f64()
+        k.caps[i].d = d
+        for m in st {
+            k.caps[i].drips.push(Drip { cx: m.x, tip: stem_bottom(m), rb: m.r, g: m.g })
+        }
+    }
+}
+
+// The start pillar's pieces: a strip of variants and an end piece.
+pub fn Caps.build_pieces(mut k: Caps, cs: Id, spd: f64) needs { Mac } {
+    let d = cap_d(spd)
+    let r = Rng { s: 4242 }
+    let cell = PW + 2.0 * PAD
+    let sw = (cell * NV.to_f64() * d).ceil().to_u64()
+    let sh = ((SH + 2.0 * CM) * d).ceil().to_u64()
+    let strip = canvas(cs, sw, sh)
+    flipped(strip, sh)
+    let wk = PW + 2.0 * GUARD
+    let wd = ((wk + 2.0 * CM) * d).ceil().to_u64()
+    for i in 0..NV {
+        let st: Vec<Stem> = if i > 0 { stems(mut r, GUARD + SM, GUARD + PW - SM) } else { [] }
+        if goo(mut k, cs, wd, sh, d, wk, st, false, false, 60.0, -60.0, wk + 60.0) is .Some(h) {
+            Mac.save(strip)
+            Mac.clip_rect(strip, rect(i.to_f64() * cell * d, 0.0, cell * d, sh.to_f64()))
+            draw_img(strip, h, i.to_f64() * cell * d - (GUARD - PAD + CM) * d, 0.0, wd.to_f64(), sh.to_f64())
+            Mac.restore(strip)
+            Mac.release(h)
+        }
+    }
+    let st = stems(mut r, GUARD + SM, GUARD + EW - CR - 6.0)
+    let w = GUARD + EW
+    let wd2 = ((w + 2.0 * CM) * d).ceil().to_u64()
+    if goo(mut k, cs, wd2, sh, d, w, st, false, true, 60.0, -60.0, w - CR - 1.0) is .Some(h) {
+        let ew = ((EW + 2.0 * CM) * d).ceil().to_u64()
+        let e = canvas(cs, ew, sh)
+        flipped(e, sh)
+        draw_img(e, h, 0.0 - GUARD * d, 0.0, wd2.to_f64(), sh.to_f64())
+        let eimg = Mac.bitmap_image(e)
+        Mac.release(e)
+        Mac.release(h)
+        let simg = Mac.bitmap_image(strip)
+        k.pieces = .Some(Pieces { strip: simg, end: eimg, sw: sw.to_f64(), sh: sh.to_f64(), ew: ew.to_f64(), eh: sh.to_f64(), cell: cell, d: d })
+    }
+    Mac.release(strip)
+}
+
+pub fn Caps.ready(k: Caps, i: u64, rw: i64) -> bool {
+    k.caps[i].w == rw && k.caps[i].img is .Some(_)
+}
+
+// The next cap that is missing, the nearest first: at most one per frame, long before it is on screen.
+pub fn Caps.prebuild(mut k: Caps, cs: Id, s: [f64], ix: f64, d: f64) -> bool needs { Mac } {
+    let best: i64 = -1
+    let bx: f64 = 1000000000.0
+    for i in 0..12 {
+        let p: u64 = 32 + 8 * i
+        let w = jsround(s[p + 1] - s[p])
+        if w < 1.0 || w > 900.0 || k.ready(i, w.to_i64()) || s[p + 1] < ix - 300.0 { continue }
+        if s[p] < bx {
+            bx = s[p]
+            best = i.to_i64()
+        }
+    }
+    if best >= 0 {
+        let p: u64 = 32 + 8 * best.to_u64()
+        k.build(cs, best.to_u64(), jsround(s[p + 1] - s[p]).to_i64(), d)
+    }
+    best >= 0
+}

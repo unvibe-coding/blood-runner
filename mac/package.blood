@@ -1,0 +1,9 @@
+Package {
+    name: "bloodrunner"
+    version: "1.0.0"
+    entry: "bloodrunner.main"
+    ffi: Ffi {
+        symbols: ["*"]
+        macos: Link { frameworks: ["AppKit", "AVFoundation", "CoreGraphics", "CoreText", "Foundation", "IOSurface", "ImageIO", "QuartzCore"] }
+    }
+}

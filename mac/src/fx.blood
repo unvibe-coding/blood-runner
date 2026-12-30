@@ -1,0 +1,525 @@
+namespace bloodrunner
+
+// Everything that flies, drips or trails behind: particles, the wet streak at a wall, popped bugs falling, the ribbon behind the drop,
+// the drops that let go of the caps, the hat that comes off. Units are the game's (y up); drawing flips the sign of y.
+
+const NP: u64 = 400
+const TN: u64 = 192 // trail points kept
+const TM: u64 = 9 // trail segments drawn
+const TB: u64 = 12 // ribbon points
+const STEP_UP: f64 = 24.0
+const STEP: f64 = 1.0 / 120.0
+
+// particle kinds
+const D_DROP: u8 = 0
+const D_DOT: u8 = 1
+const D_BIT: u8 = 2
+const D_RING: u8 = 3
+const D_SPARK: u8 = 4
+const D_STAIN: u8 = 5
+const D_FLASH: u8 = 6
+const D_TEXT: u8 = 7
+
+@derive(Copy) pub struct Part {
+    x: f64, y: f64, vx: f64, vy: f64, life: f64, max: f64, size: f64, rot: f64, vr: f64, grav: f64
+    kind: u8, col: u8, cl: u8
+}
+
+@derive(Copy) pub struct Wall { on: bool, has: bool, x: f64, y0: f64, y1: f64 }
+@derive(Copy) pub struct BugFall { on: bool, x: f64, y: f64, vx: f64, vy: f64, rot: f64, vr: f64, t: f64, dir: f64 }
+@derive(Copy) pub struct Hat { on: bool, rest: bool, x: f64, y: f64, vx: f64, vy: f64, rot: f64, vr: f64, t: f64 }
+// a drip on a cap that is letting go of a drop
+@derive(Copy) pub struct Grow { i: u64, w: f64, cx: f64, tip: f64, rb: f64, t: f64, dur: f64, r: f64 }
+
+pub struct Fx {
+    rng: Rng
+    rm: bool
+    parts: Vec<Part>
+    wall: Wall
+    bugs: Vec<BugFall>
+    hat: Hat
+    grow: Vec<Grow>
+    drip_t: f64
+    tx: Vec<f64>
+    ty: Vec<f64>
+    th: u64
+    tc: u64
+    t_len: f64
+    t_emit: f64
+    rp: Vec<f64>
+    tl: Vec<f64>
+    tr: Vec<f64>
+}
+
+pub fn Fx.new(seed: u64) -> Fx {
+    let bugs: Vec<BugFall> = []
+    for _i in 0..8 {
+        bugs.push(BugFall { on: false, x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, rot: 0.0, vr: 0.0, t: 0.0, dir: 1.0 })
+    }
+    Fx {
+        rng: Rng { s: seed },
+        rm: false,
+        parts: Vec.with_capacity(NP),
+        wall: Wall { on: false, has: false, x: 0.0, y0: 0.0, y1: 0.0 },
+        bugs: bugs,
+        hat: Hat { on: false, rest: false, x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, rot: 0.0, vr: 0.0, t: 0.0 },
+        grow: [],
+        drip_t: 0.0,
+        tx: Vec.filled(TN, 0.0),
+        ty: Vec.filled(TN, 0.0),
+        th: 0,
+        tc: 0,
+        t_len: 20.0,
+        t_emit: 0.0,
+        rp: Vec.filled(2 * (TB + 1), 0.0),
+        tl: Vec.filled(2 * (TM + 1), 0.0),
+        tr: Vec.filled(2 * (TM + 1), 0.0),
+    }
+}
+
+pub fn Fx.reset(mut f: Fx) {
+    f.parts.clear()
+    f.tc = 0
+    f.th = 0
+    f.grow.clear()
+    f.wall.on = false
+    f.wall.has = false
+    f.hat.on = false
+    for i in 0..f.bugs.len() { f.bugs[i].on = false }
+    f.t_len = 20.0
+}
+
+pub fn Fx.rnd(mut f: Fx, a: f64, b: f64) -> f64 {
+    f.rng.range(a, b)
+}
+
+// how many of n particles to make: fewer with reduced motion
+pub fn Fx.few(f: Fx, n: u64) -> u64 {
+    if f.rm {
+        let m = (n.to_f64() * 0.3).round().to_u64()
+        if m < 1 { 1 } else { m }
+    } else {
+        n
+    }
+}
+
+pub fn Fx.spawn(mut f: Fx, kind: u8, x: f64, y: f64, vx: f64, vy: f64, life: f64, size: f64, col: u8, grav: f64, cl: u8, vr: f64) {
+    if f.parts.len() >= NP { return }
+    let rot = f.rng.next() * TAU
+    f.parts.push(Part { x: x, y: y, vx: vx, vy: vy, life: life, max: life, size: size, rot: rot, vr: vr, grav: grav, kind: kind, col: col, cl: cl })
+}
+
+// the top of the pillar under x that a particle fell through between y0 and y1, or None
+pub fn ground_at(s: [f64], x: f64, y0: f64, y1: f64) -> Option<f64> {
+    for i in 0..12 {
+        let p: u64 = 32 + 8 * i
+        let t = s[p + 2]
+        if x > s[p] && x < s[p + 1] && y0 >= t - 0.01 && y1 < t { return .Some(t) }
+    }
+    .None
+}
+
+pub fn Fx.update(mut f: Fx, s: [f64], dt: f64, ix: f64, iy: f64) {
+    let i = f.parts.len()
+    while i > 0 {
+        i -= 1
+        f.parts[i].life -= dt
+        if f.parts[i].life <= 0.0 {
+            let last = f.parts.len() - 1
+            f.parts[i] = f.parts[last]
+            f.parts.truncate(last)
+            continue
+        }
+        let k = f.parts[i].kind
+        if k == D_STAIN || k == D_RING || k == D_FLASH { continue }
+        if k == D_TEXT {
+            f.parts[i].y += f.parts[i].vy * dt
+            continue
+        }
+        if k == D_SPARK {
+            let tx = ix
+            let ty = iy + 22.0
+            let a = if dt * 6.0 < 1.0 { dt * 6.0 } else { 1.0 }
+            f.parts[i].vx *= 1.0 - a
+            f.parts[i].vy *= 1.0 - a
+            f.parts[i].x += (f.parts[i].vx + (tx - f.parts[i].x) * 9.0) * dt
+            f.parts[i].y += (f.parts[i].vy + (ty - f.parts[i].y) * 9.0) * dt
+            continue
+        }
+        let y0 = f.parts[i].y
+        f.parts[i].vy -= f.parts[i].grav * dt
+        f.parts[i].x += f.parts[i].vx * dt
+        f.parts[i].y += f.parts[i].vy * dt
+        f.parts[i].rot += f.parts[i].vr * dt
+        if f.parts[i].cl > 0 && f.parts[i].vy < 0.0 {
+            if ground_at(s, f.parts[i].x, y0, f.parts[i].y) is .Some(t) {
+                if f.parts[i].cl == 2 {
+                    f.parts[i].cl = 1
+                    f.parts[i].y = t
+                    f.parts[i].vy *= -0.42
+                    f.parts[i].vx *= 0.65
+                } else {
+                    f.parts[i].kind = D_STAIN
+                    f.parts[i].y = t
+                    f.parts[i].life = 0.9
+                    f.parts[i].max = 0.9
+                    f.parts[i].size *= 1.3
+                }
+            }
+        }
+    }
+}
+
+pub fn part_color(i: u8) -> Rgba {
+    if i == 0 { hex(0xea1233) } else if i == 1 { hex(0xffd9b8) } else if i == 2 { hex(0x0b0206) } else if i == 3 { hex(0xff8f80) } else { hex(0xfff3ea) }
+}
+
+// Draws the particles behind (front = false) or in front of (front = true) the drop.
+pub fn Fx.draw(f: Fx, c: Id, sp: Sprites, front: bool) needs { Mac } {
+    for i in 0..f.parts.len() {
+        let q = f.parts[i]
+        let k = q.kind
+        if (k == D_TEXT || (k == D_DROP && q.cl == 2)) != front { continue }
+        let px = q.x
+        let py = 0.0 - q.y
+        let u = q.life / q.max
+        let s = q.size
+        if k == D_DROP {
+            let a = if u < 0.3 { u / 0.3 } else { 1.0 }
+            let r = s * (if u < 0.3 { 0.5 + 0.5 * a } else { 1.0 })
+            Mac.set_alpha(c, a)
+            draw_img(c, sp.drop.img, px - r, py - r, r * 2.0, r * 2.0)
+            Mac.set_alpha(c, 1.0)
+        } else if k == D_DOT {
+            Mac.set_alpha(c, if u * 3.0 < 1.0 { u * 3.0 } else { 1.0 })
+            fill_color(c, part_color(q.col))
+            fill_circle(c, px, py, s * (0.4 + 0.6 * u))
+            Mac.set_alpha(c, 1.0)
+        } else if k == D_BIT {
+            Mac.save(c)
+            Mac.translate(c, px, py)
+            Mac.rotate(c, q.rot)
+            Mac.set_alpha(c, if u * 3.0 < 1.0 { u * 3.0 } else { 1.0 })
+            fill_color(c, part_color(q.col))
+            fill_rr(c, 0.0 - s, 0.0 - s * 0.7, s * 2.0, s * 1.4, s * 0.5)
+            Mac.restore(c)
+        } else if k == D_RING {
+            Mac.set_alpha(c, u * 0.85)
+            stroke_color(c, part_color(q.col))
+            Mac.set_line_width(c, 0.5 + 1.8 * u)
+            Mac.begin_path(c)
+            circle_path(c, px, py, s * (0.25 + 0.75 * (1.0 - u * u)))
+            Mac.stroke_path(c)
+            Mac.set_alpha(c, 1.0)
+        } else if k == D_SPARK {
+            let a = if u * 4.0 < 1.0 { u * 4.0 } else { 1.0 }
+            let r = s * (0.5 + u * 0.5)
+            Mac.set_alpha(c, a)
+            fill_color(c, part_color(q.col))
+            Mac.begin_path(c)
+            Mac.move_to(c, px, py - r)
+            Mac.quad_to(c, px, py, px + r * 0.6, py)
+            Mac.quad_to(c, px, py, px, py + r)
+            Mac.quad_to(c, px, py, px - r * 0.6, py)
+            Mac.quad_to(c, px, py, px, py - r)
+            Mac.fill_path(c)
+            Mac.set_alpha(c, 1.0)
+        } else if k == D_STAIN {
+            Mac.set_alpha(c, if u * 2.5 < 1.0 { u * 2.5 } else { 1.0 })
+            fill_color(c, part_color(q.col))
+            fill_ellipse(c, px, py + 4.2, s * 1.6, s * 0.55 * (0.4 + 0.6 * u), 0.0)
+            Mac.set_alpha(c, 1.0)
+        } else if k == D_TEXT {
+            if sp.plus is .Some(pl) {
+                let v = 1.0 - u
+                let a = (if v * 12.0 < 1.0 { v * 12.0 } else { 1.0 }) * (if u < 0.5 { u / 0.5 } else { 1.0 })
+                put(c, pl, px, py, a)
+            }
+        } else if k == D_FLASH {
+            let r = s * (1.3 - u * 0.5)
+            Mac.set_alpha(c, u)
+            draw_img(c, sp.flash.img, px - r, py - r, r * 2.0, r * 2.0)
+            Mac.set_alpha(c, 1.0)
+        }
+    }
+}
+
+// ---- popped bugs: squash flat, then fall off
+
+pub fn Fx.update_bugs(mut f: Fx, dt: f64) {
+    for i in 0..f.bugs.len() {
+        if f.bugs[i].on {
+            f.bugs[i].t += dt
+            if f.bugs[i].t > 0.14 {
+                f.bugs[i].vy -= 1500.0 * dt
+                f.bugs[i].x += f.bugs[i].vx * dt
+                f.bugs[i].y += f.bugs[i].vy * dt
+                f.bugs[i].rot += f.bugs[i].vr * dt
+                if f.bugs[i].y < -400.0 { f.bugs[i].on = false }
+            }
+        }
+    }
+}
+
+// the first free slot (or the first)
+pub fn Fx.bug_slot(f: Fx) -> u64 {
+    for i in 0..f.bugs.len() {
+        if !f.bugs[i].on { return i }
+    }
+    0
+}
+
+// ---- the wall: the drop flattens against the pillar's side, slides down and leaves a wet streak.
+// The record of the pillar he is pressed against (in the air, pinned at x0 - 14, x did not advance, below the top), or -1.
+
+pub fn wall_hit(s: [f64], prev: [f64], dead: bool) -> i64 {
+    if dead || s[1] != 1.0 { return -1 }
+    for i in 0..12 {
+        let p: u64 = 32 + 8 * i
+        let near = s[2] - (s[p] - 14.0)
+        if s[5] == 0.0 && (if near < 0.0 { 0.0 - near } else { near }) < 0.01 && s[2] - prev[2] < s[6] * STEP - 0.000001 && s[3] < s[p + 2] {
+            return p.to_i64()
+        }
+    }
+    -1
+}
+
+// ---- the trail: a ribbon that thins out and breaks into drops
+
+pub fn Fx.trail_push(mut f: Fx, x: f64, y: f64) {
+    f.tx[f.th] = x
+    f.ty[f.th] = y
+    f.th = (f.th + 1) % TN
+    if f.tc < TN { f.tc += 1 }
+}
+
+priv fn hw(q: f64, w0: f64, air: f64, anim: f64) -> f64 {
+    let u = q / (TM.to_f64() + 0.4)
+    let a = if u / 0.34 < 1.0 { u / 0.34 } else { 1.0 }
+    let e = 0.3 + 0.7 * (a * PI / 2.0).sin()
+    let th = (1.0 - u.pow(2.4)).pow(0.7)
+    w0 * 0.5 * e * (air * th + (1.0 - air) * (0.62 + 0.38 * th)) * (1.0 + 0.26 * air * (q * 1.9 - anim * 7.0).sin())
+}
+
+pub fn Fx.draw_trail(mut f: Fx, c: Id, s: [f64], ix: f64, iy: f64, grounded: bool, dt: f64, wl: f64, anim: f64) needs { Mac } {
+    let target = if grounded { 22.0 } else if s[4] < 0.0 { 54.0 } else { 72.0 }
+    f.t_len += (target - f.t_len) * (1.0 - (0.0 - dt * (if grounded { 20.0 } else { 11.0 })).exp())
+    if f.tc < 3 || wl > 0.3 { return } // none while he is pressed against a wall
+    let air = clampf((f.t_len - 24.0) / 30.0, 0.0, 1.0)
+    let w0 = 10.5 + 14.5 * air
+    let step = f.t_len / TM.to_f64()
+    let wob = if f.rm { 0.0 } else { air * 3.4 }
+    // fat smear at the feet on the ground, a ribbon from the back in the air
+    let ax = ix - 13.0
+    let ay = iy + 4.0 + 16.5 * air
+    f.rp[0] = ax
+    f.rp[1] = ay
+    let acc: f64 = 0.0
+    let k: u64 = 1
+    // points spaced evenly along the path the drop has taken
+    let i: u64 = 0
+    while i < f.tc && k <= TB {
+        let j = (f.th + TN - 1 - i) % TN
+        let qx = f.tx[j] - 13.0
+        let qy = f.ty[j] + 4.0 + 16.5 * air
+        let d = (qx - ax).hypot(qy - ay)
+        if d > 0.000001 {
+            while k <= TB && acc + d >= k.to_f64() * step {
+                let t = (k.to_f64() * step - acc) / d
+                f.rp[2 * k] = ax + (qx - ax) * t
+                f.rp[2 * k + 1] = ay + (qy - ay) * t
+                k += 1
+            }
+        }
+        acc += d
+        ax = qx
+        ay = qy
+        i += 1
+    }
+    while k <= TB {
+        f.rp[2 * k] = ax
+        f.rp[2 * k + 1] = ay
+        k += 1
+    }
+    // round every corner off, bounces included
+    for _pass in 0..3 {
+        let px = f.rp[0]
+        let py = f.rp[1]
+        for q in 1..TB {
+            let cx = f.rp[2 * q]
+            let cy = f.rp[2 * q + 1]
+            f.rp[2 * q] = 0.25 * px + 0.5 * cx + 0.25 * f.rp[2 * q + 2]
+            f.rp[2 * q + 1] = 0.25 * py + 0.5 * cy + 0.25 * f.rp[2 * q + 3]
+            px = cx
+            py = cy
+        }
+    }
+    if wob > 0.0 {
+        let q = TB
+        while q >= 2 {
+            let dx = f.rp[2 * q] - f.rp[2 * q - 2]
+            let dy = f.rp[2 * q + 1] - f.rp[2 * q - 1]
+            let l0 = dx.hypot(dy)
+            let l = if l0 == 0.0 { 1.0 } else { l0 }
+            let qm = if q.to_f64() / 5.0 < 1.0 { q.to_f64() / 5.0 } else { 1.0 }
+            let ff = (anim * 10.0 - q.to_f64() * 1.1).sin() * wob * qm
+            f.rp[2 * q] -= dy / l * ff
+            f.rp[2 * q + 1] += dx / l * ff
+            q -= 1
+        }
+    }
+    for q in 0..(TM + 1) {
+        let a = if q > 1 { q - 1 } else { 0 }
+        let b = if q + 1 < TM { q + 1 } else { TM }
+        let dx0 = f.rp[2 * b] - f.rp[2 * a]
+        let dy0 = f.rp[2 * b + 1] - f.rp[2 * a + 1]
+        let l0 = dx0.hypot(dy0)
+        let l = if l0 == 0.0 { 1.0 } else { l0 }
+        let dx = dx0 / l
+        let dy = dy0 / l
+        let w = hw(q.to_f64(), w0, air, anim)
+        f.tl[2 * q] = f.rp[2 * q] - dy * w
+        f.tl[2 * q + 1] = f.rp[2 * q + 1] + dx * w
+        f.tr[2 * q] = f.rp[2 * q] + dy * w
+        f.tr[2 * q + 1] = f.rp[2 * q + 1] - dx * w
+    }
+    fill_color(c, hex(0xea1233))
+    Mac.begin_path(c)
+    Mac.move_to(c, f.tl[0], 0.0 - f.tl[1])
+    for q in 1..(TM + 1) {
+        Mac.quad_to(c, f.tl[2 * q - 2], 0.0 - f.tl[2 * q - 1], (f.tl[2 * q - 2] + f.tl[2 * q]) / 2.0, 0.0 - (f.tl[2 * q - 1] + f.tl[2 * q + 1]) / 2.0)
+    }
+    let dx = f.rp[2 * TM] - f.rp[2 * TM - 2]
+    let dy = f.rp[2 * TM + 1] - f.rp[2 * TM - 1]
+    let l0 = dx.hypot(dy)
+    let l = if l0 == 0.0 { 1.0 } else { l0 }
+    let er = maxf(2.2, hw(TM.to_f64(), w0, air, anim) * 2.2)
+    Mac.line_to(c, f.tl[2 * TM], 0.0 - f.tl[2 * TM + 1])
+    Mac.quad_to(c, f.rp[2 * TM] + dx / l * er, 0.0 - (f.rp[2 * TM + 1] + dy / l * er), f.tr[2 * TM], 0.0 - f.tr[2 * TM + 1])
+    let q = TM
+    while q > 0 {
+        q -= 1
+        Mac.quad_to(c, f.tr[2 * q + 2], 0.0 - f.tr[2 * q + 3], (f.tr[2 * q + 2] + f.tr[2 * q]) / 2.0, 0.0 - (f.tr[2 * q + 3] + f.tr[2 * q + 1]) / 2.0)
+    }
+    Mac.close_path(c)
+    Mac.fill_path(c)
+    // the ribbon breaks up into round blobs
+    for n in 0..2 {
+        let qq = TM + 1 + n * 2
+        let nf = n.to_f64()
+        let r = w0 * (0.2 - nf * 0.07) * (if grounded { 0.7 } else { 1.0 }) * (1.0 + 0.15 * (anim * 9.0 + nf * 2.0).sin())
+        fill_circle(c, f.rp[2 * qq], 0.0 - f.rp[2 * qq + 1], r)
+    }
+    if air > 0.2 { // a wet glint along the ribbon
+        stroke_color(c, rgba(255.0, 170.0, 150.0, 0.28))
+        round_lines(c, 1.4)
+        Mac.begin_path(c)
+        for q in 1..(TM - 2) {
+            let x = (f.rp[2 * q] + f.tl[2 * q]) / 2.0 - 0.6
+            let y = 0.0 - (f.rp[2 * q + 1] + f.tl[2 * q + 1]) / 2.0
+            if q > 1 { Mac.line_to(c, x, y) } else { Mac.move_to(c, x, y) }
+        }
+        Mac.stroke_path(c)
+    } else {
+        fill_color(c, rgba(255.0, 170.0, 150.0, 0.4))
+        fill_ellipse(c, f.rp[0] - 7.0, 0.0 - (f.rp[1] + 1.6), 5.5, 0.9, 0.0)
+    }
+    f.t_emit += dt
+    if f.t_emit > (if f.rm { 0.12 } else { 0.06 }) && air > 0.4 { // beads break off the tail
+        f.t_emit = 0.0
+        let bx = f.rp[2 * TB] + f.rnd(-2.0, 2.0)
+        let by = f.rp[2 * TB + 1] + f.rnd(-2.0, 2.0)
+        let vx = f.rnd(-30.0, 5.0)
+        let vy = f.rnd(-8.0, 30.0)
+        let life = f.rnd(0.45, 0.75)
+        let size = f.rnd(1.6, 3.4)
+        f.spawn(D_DROP, bx, by, vx, vy, life, size, 0, 700.0, 0, 0.0)
+    }
+}
+
+// ---- drips on the caps that let go of a drop
+
+priv fn grow_u(q: Grow) -> f64 {
+    clampf(q.t / q.dur, 0.0, 1.0)
+}
+
+priv fn grow_e(q: Grow) -> f64 {
+    1.0 + 11.0 * grow_u(q).pow(2.2)
+}
+
+priv fn grow_r(q: Grow) -> f64 {
+    minf(q.rb * 0.85, 2.2 + 3.4 * grow_u(q))
+}
+
+// removes one drip (the order of the list means nothing)
+priv fn grow_drop(mut f: Fx, n: u64) {
+    let last = f.grow.len() - 1
+    f.grow[n] = f.grow[last]
+    f.grow.truncate(last)
+}
+
+pub fn Fx.grow_drips(mut f: Fx, s: [f64], caps: Caps, dead: bool, dt: f64, ix: f64) {
+    if f.rm { return }
+    f.drip_t -= dt
+    if f.drip_t <= 0.0 && !dead && f.grow.len() < 4 {
+        f.drip_t = f.rnd(0.5, 1.3)
+        let i = (f.rng.next() * 12.0).floor().to_u64()
+        let p: u64 = 32 + 8 * i
+        let w = s[p + 1] - s[p]
+        let busy = false
+        for q in f.grow { if q.i == i { busy = true } }
+        if caps.ready(i, (w + 0.5).floor().to_i64()) && caps.caps[i].drips.len() > 0 && s[p + 1] > ix - 200.0 && s[p] < ix + 600.0 && w <= 900.0 && !busy {
+            let cand: Vec<Drip> = []
+            for dr in caps.caps[i].drips {
+                if dr.g && dr.tip > CT + 12.0 { cand.push(dr) }
+            }
+            if cand.len() > 0 {
+                let dr = cand[(f.rng.next() * cand.len().to_f64()).floor().to_u64()]
+                let dur = f.rnd(1.5, 2.6)
+                f.grow.push(Grow { i: i, w: w, cx: dr.cx, tip: dr.tip, rb: dr.rb, t: 0.0, dur: dur, r: -1.0 })
+            }
+        }
+    }
+    let n = f.grow.len()
+    while n > 0 {
+        n -= 1
+        let p: u64 = 32 + 8 * f.grow[n].i
+        f.grow[n].t += dt
+        let dw = s[p + 1] - s[p] - f.grow[n].w
+        if (if dw < 0.0 { 0.0 - dw } else { dw }) > 1.5 || s[p + 1] < ix - 300.0 {
+            grow_drop(mut f, n)
+            continue
+        }
+        let q = f.grow[n]
+        if q.r < 0.0 && q.t >= q.dur {
+            f.grow[n].r = 0.0
+            let x = s[p] + q.cx
+            let y = s[p + 2] - (q.tip + grow_e(q))
+            let life = f.rnd(1.0, 1.4)
+            f.spawn(D_DROP, x, y, 0.0, -12.0, life, grow_r(q), 0, 700.0, 0, 0.0)
+        }
+        if f.grow[n].r >= 0.0 {
+            f.grow[n].r += dt
+            if f.grow[n].r > 0.32 { grow_drop(mut f, n) }
+        }
+    }
+}
+
+// the bulb sinks, a neck forms and a round drop hangs from it
+pub fn draw_grow(c: Id, q: Grow, x0: f64, top: f64) needs { Mac } {
+    let u = grow_u(q)
+    let k = if q.r >= 0.0 { maxf(0.0, 1.0 - q.r / 0.3) } else { 1.0 }
+    let e = if q.r >= 0.0 { 7.0 * k } else { grow_e(q) }
+    let r = (if q.r >= 0.0 { 2.4 } else { grow_r(q) }) * (if q.r >= 0.0 { k } else { 1.0 })
+    Mac.save(c)
+    Mac.translate(c, x0 + q.cx, 0.0 - top)
+    fill_color(c, hex(0xc8112f))
+    Mac.begin_path(c)
+    limb_path(c, 0.0, q.tip - 3.0, 2.0 + 0.6 * (1.0 - u), 0.0, q.tip + e, maxf(0.6, r))
+    Mac.fill_path(c)
+    if r > 2.0 {
+        fill_color(c, rgba(255.0, 196.0, 192.0, 0.62))
+        fill_ellipse(c, 0.0 - r * 0.35, q.tip + e - r * 0.25, 0.9, 1.6, 0.3)
+    }
+    Mac.restore(c)
+}

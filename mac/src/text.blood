@@ -1,0 +1,72 @@
+namespace bloodrunner
+
+// Text with Geist from the bundle (the system font if it is missing). A `Line` is a laid-out piece of text; draw it into any context.
+
+const WGHT: i64 = 2003265652 // the variation axis 'wght'
+
+pub struct Fonts {
+    desc: Id // the variable font, or the system font's
+    k_font: Id
+    k_kern: Id
+    k_fg: Id
+    geist: bool
+}
+
+@derive(Copy) pub struct Line { line: Id, w: f64, asc: f64, desc: f64 }
+
+// a Core Foundation constant by name
+priv fn cf_const(name: std.ffi.CStr) -> Id needs { Mac, std.Unsafe } {
+    let addr = Mac.dlsym(18446744073709551614, name)
+    let p: std.ffi.Ptr<u64> = std.ffi.Ptr.from_raw(addr)
+    Id { raw: p.read() }
+}
+
+pub fn Fonts.load() -> Fonts needs { Mac, std.Unsafe } {
+    let b = Mac.main_bundle(Mac.k_bundle())
+    let path = Mac.resource_path(b, nsstring("Geist"), nsstring("woff2"))
+    let geist: Option<Id> = if path is .Some(p) {
+        if Mac.file_data(Mac.k_data(), p) is .Some(data) { Mac.font_descriptor(data) } else { .None }
+    } else {
+        .None
+    }
+    let desc: Id = if geist is .Some(d) { d } else { Mac.font_descriptor_of(Mac.font_system(2, 12.0, .None)) }
+    Fonts {
+        desc: desc,
+        k_font: cf_const(c"kCTFontAttributeName"),
+        k_kern: cf_const(c"kCTKernAttributeName"),
+        k_fg: cf_const(c"kCTForegroundColorFromContextAttributeName"),
+        geist: geist is .Some(_),
+    }
+}
+
+// Lays out `s` at `size` points, `weight` (100..900) and `kern` extra points after every character.
+pub fn Fonts.line(f: Fonts, s: str, size: f64, weight: f64, kern: f64) -> Line needs { Mac } {
+    let d = Mac.font_variation(f.desc, Mac.number_i64(Mac.k_number(), WGHT), weight)
+    let font = Mac.font_make(d, size, .None)
+    Mac.release(d)
+    let keys: [Id; 3] = [f.k_font, f.k_kern, f.k_fg]
+    let vals: [Id; 3] = [font, Mac.number(Mac.k_number(), kern), Mac.number(Mac.k_number(), 1.0)]
+    let attrs = Mac.dict(Mac.k_dict(), vals, keys, 3)
+    let astr = Mac.attributed(.None, nsstring(s), attrs)
+    let line = Mac.line_make(astr)
+    let asc: f64 = 0.0
+    let desc: f64 = 0.0
+    let lead: f64 = 0.0
+    let w = Mac.line_width(line, mut asc, mut desc, mut lead)
+    Mac.release(astr)
+    Mac.release(font)
+    Line { line: line, w: w, asc: asc, desc: desc }
+}
+
+pub fn Line.free(l: Line) needs { Mac } {
+    Mac.release(l.line)
+}
+
+// Draws the text with its baseline origin at (x, y) in a y-down context, in the current fill (and stroke) colour.
+pub fn Line.draw(l: Line, c: Id, x: f64, y: f64) needs { Mac } {
+    Mac.save(c)
+    Mac.text_matrix(c, Affine { a: 1.0, b: 0.0, c: 0.0, d: -1.0, tx: 0.0, ty: 0.0 })
+    Mac.text_position(c, x, y)
+    Mac.line_draw(l.line, c)
+    Mac.restore(c)
+}

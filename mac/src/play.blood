@@ -1,0 +1,468 @@
+namespace bloodrunner
+
+// The ways to run that are not "someone plays": a recorded run turned into pictures without a window (--shots), the same
+// window with a player of its own and the timings printed (--bench), and a script that uses the window the way a person would
+// (--selftest), all three for testing.
+
+const BENCH: u64 = 1
+const SELF: u64 = 2
+const STEP_PIC: f64 = 0.016 // the page's picture clock in the film: 16 ms for each picture
+
+// ---- a player that looks at the rules' state, like `player` in tools/browser.mjs
+
+pub struct Player { down: bool, until: f64, edge: f64 }
+
+priv fn Player.press(mut p: Player, mut g: Game, now: f64, ms: f64) needs { Mac } {
+    if p.down { return }
+    p.down = true
+    p.until = now + ms / 1000.0
+    g.down_ptr = true
+    g.press()
+}
+
+pub fn Player.tick(mut p: Player, mut g: Game, now: f64) needs { Mac } {
+    if p.down {
+        if now >= p.until {
+            p.down = false
+            g.down_ptr = false
+            g.release_check()
+        }
+        return
+    }
+    if g.phase == .Dead {
+        if g.clock - g.dead_at >= 0.5 { p.press(mut g, now, 80.0) }
+        return
+    }
+    let s = g.s
+    if s[1] == 0.0 {
+        if s[0] > 1.0 { p.press(mut g, now, 60.0) }
+        return
+    }
+    if s[1] != 1.0 || s[5] == 0.0 { return }
+    let order: Vec<u64> = []
+    for i in 0..12 {
+        let k: u64 = 32 + 8 * i
+        let at = order.len()
+        order.push(k)
+        while at > 0 && s[order[at - 1]] > s[k] {
+            order[at] = order[at - 1]
+            order[at - 1] = k
+            at -= 1
+        }
+    }
+    let ia: i64 = -1
+    for i in 0..12 {
+        let k = order[i]
+        if ia < 0 && s[2] + 14.0 > s[k] && s[2] - 14.0 < s[k + 1] && s[k + 2] == s[3] { ia = i.to_i64() }
+    }
+    if ia < 0 { return }
+    let a = order[ia.to_u64()]
+    let v = s[6]
+    if s[a + 3] == 1.0 {
+        let d = s[a + 4] - s[2]
+        if d > 0.0 && d < 0.33 * v + 18.0 {
+            p.press(mut g, now, if d > 0.2 * v { 90.0 } else { 160.0 })
+            return
+        }
+    }
+    if ia.to_u64() + 1 >= 12 { return }
+    let b = order[ia.to_u64() + 1]
+    let h = 560.0 * 560.0 / 2400.0
+    let gap = s[b] - s[a + 1]
+    let reach = v * (560.0 / 1200.0 + (2.0 * (h - (s[b + 2] - s[a + 2])) / 2200.0).sqrt())
+    if p.edge != s[a + 1] { p.edge = s[a + 1] }
+    if s[2] >= s[a + 1] - (reach - gap) / 2.0 { p.press(mut g, now, 500.0) }
+}
+
+// ---- the helper that drives a window run
+
+pub struct Auto {
+    kind: u64
+    secs: f64
+    done: bool
+    stage: u64
+    t_stage: f64
+    mode: str // how a selftest ends: quit, close or cmdw
+    p: Player
+    t_dead: f64
+    marks: u64
+}
+
+pub fn Auto.new(kind: u64, secs: f64, mode: str) -> Auto {
+    Auto { kind: kind, secs: secs, done: false, stage: 0, t_stage: 0.0, mode: mode.clone(), p: Player { down: false, until: 0.0, edge: 0.0 }, t_dead: 0.0, marks: 0 }
+}
+
+priv fn post_key(g: Game, win: Id, app: Id, down: bool, code: u64, mods: u64) needs { Mac } {
+    let e = Mac.key_event(Mac.k_event(), if down { 10 } else { 11 }, point(0.0, 0.0), mods, Mac.now(), Mac.win_number(win), .None, nsstring(" "), nsstring(" "), false, code.to_u16())
+    Mac.post_event(app, e, false)
+}
+
+priv fn post_click(g: Game, win: Id, app: Id, down: bool, x: f64, y: f64) needs { Mac } {
+    let e = Mac.mouse_event(Mac.k_event(), if down { 1 } else { 2 }, point(x, g.v.h - y), 0, Mac.now(), Mac.win_number(win), .None, 1, 1, 1.0)
+    Mac.post_event(app, e, false)
+}
+
+priv fn say(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(s)
+}
+
+priv fn check(what: str, ok: bool) needs { std.sys.Stdio } {
+    say("selftest: ${if ok { "ok  " } else { "FAIL" }} $what")
+}
+
+priv fn Auto.go(mut a: Auto, st: u64, t: f64) {
+    a.stage = st
+    a.t_stage = t
+}
+
+pub fn Auto.tick(mut a: Auto, mut g: Game, win: Id, app: Id, t: f64) needs { Mac, std.sys.Stdio } {
+    if a.kind == BENCH {
+        if a.mode != "idle" { a.p.tick(mut g, t) } // (`--bench SECONDS idle` leaves the game waiting on its start screen)
+        if t >= a.secs { a.done = true }
+        return
+    }
+    if a.kind != SELF { return }
+    let dt = t - a.t_stage
+    if a.stage == 0 {
+        if t > 0.8 {
+            say("selftest: window ${Mac.win_number(win)}, best at start ${g.best}, muted at start ${g.muted}")
+            check("starts waiting", g.phase == .Wait)
+            post_click(g, win, app, true, g.v.w / 2.0, g.v.h / 2.0)
+            a.go(1, t)
+        }
+    } else if a.stage == 1 {
+        if dt > 0.12 {
+            post_click(g, win, app, false, g.v.w / 2.0, g.v.h / 2.0)
+            a.go(2, t)
+        }
+    } else if a.stage == 2 {
+        if dt > 0.3 {
+            check("a click in the window starts the run", g.phase == .Run)
+            a.go(3, t)
+        }
+    } else if a.stage == 3 {
+        a.p.tick(mut g, t) // plays for a while, then stops pressing and falls
+        if dt > 2.5 && a.marks == 0 {
+            a.marks = 1
+            say("selftest: shot-point play")
+        }
+        if dt > 7.0 && !a.p.down {
+            say("selftest: score ${g.s[9]}")
+            a.go(4, t)
+        }
+    } else if a.stage == 4 {
+        if g.phase == .Dead {
+            a.t_dead = g.clock
+            post_key(g, win, app, true, KEY_SPACE, 0) // too soon: nothing
+            a.go(5, t)
+        } else if dt > 10.0 {
+            say("selftest: FAIL never died; score ${g.s[9]} status ${g.s[1]} x ${g.s[2]} y ${g.s[3]} showing ${showing(win)} key ${Mac.win_key(win)} occ ${Mac.win_occlusion(win)}")
+            a.done = true
+        }
+    } else if a.stage == 5 {
+        if dt > 0.12 {
+            post_key(g, win, app, false, KEY_SPACE, 0)
+            a.go(6, t)
+        }
+    } else if a.stage == 6 {
+        if dt > 0.15 {
+            check("a press right after the end does nothing", g.phase == .Dead)
+            say("selftest: shot-point end")
+            a.go(7, t)
+        }
+    } else if a.stage == 7 {
+        if dt > 3.5 {
+            check("the end screen is up", g.hud.end_shown)
+            say("selftest: end screen shown for 3 s")
+            post_key(g, win, app, true, KEY_SPACE, 0)
+            a.go(8, t)
+        }
+    } else if a.stage == 8 {
+        if dt > 0.12 {
+            post_key(g, win, app, false, KEY_SPACE, 0)
+            a.go(9, t)
+        }
+    } else if a.stage == 9 {
+        if dt > 0.3 {
+            check("space restarts the run", g.phase == .Run || g.phase == .Wait)
+            check("the end screen is gone", !g.hud.end_shown)
+            post_key(g, win, app, true, KEY_M, 0)
+            a.go(10, t)
+        }
+    } else if a.stage == 10 {
+        if dt > 0.12 {
+            post_key(g, win, app, false, KEY_M, 0)
+            a.go(11, t)
+        }
+    } else if a.stage == 11 {
+        if dt > 0.2 {
+            check("M mutes", g.muted)
+            post_click(g, win, app, true, g.v.w - 30.0, 30.0)
+            a.go(12, t)
+        }
+    } else if a.stage == 12 {
+        if dt > 0.1 {
+            post_click(g, win, app, false, g.v.w - 30.0, 30.0)
+            a.go(13, t)
+        }
+    } else if a.stage == 13 {
+        if dt > 0.2 {
+            check("a click on the icon unmutes", !g.muted)
+            check("and did not jump", g.s[10] < 1.0 || g.phase != .Wait)
+            Mac.win_miniaturize(win, .None)
+            a.go(14, t)
+        }
+    } else if a.stage == 14 {
+        if dt > 1.6 {
+            check("minimising pauses", g.phase == .Pause)
+            Mac.win_deminiaturize(win, .None)
+            a.go(15, t)
+        }
+    } else if a.stage == 15 {
+        if dt > 1.8 {
+            check("window is back", showing(win))
+            check("still paused", g.phase == .Pause || g.phase == .Wait)
+            post_key(g, win, app, true, KEY_SPACE, 0)
+            a.go(16, t)
+        }
+    } else if a.stage == 16 {
+        if dt > 0.12 {
+            post_key(g, win, app, false, KEY_SPACE, 0)
+            a.go(17, t)
+        }
+    } else if a.stage == 17 {
+        if dt > 0.3 {
+            check("space goes on", g.phase == .Run || g.phase == .Wait)
+            say("selftest: leaving by ${a.mode}")
+            if a.mode == "close" {
+                Mac.win_close(win, .None)
+            } else if a.mode == "cmdw" {
+                post_key(g, win, app, true, KEY_W, CMD)
+            } else {
+                post_key(g, win, app, true, KEY_Q, CMD)
+            }
+            a.go(18, t)
+        }
+    } else if a.stage == 18 {
+        if dt > 2.0 {
+            say("selftest: FAIL still here 2 s after the exit")
+            a.done = true
+        }
+    }
+}
+
+// ---- memory and CPU of this process
+
+pub struct Usage { rss: u64, cpu: f64 }
+
+pub fn usage(buf: Vec<u64>, ru: Vec<u64>) -> Usage needs { Mac } {
+    let n: u32 = 12
+    let r = Mac.task_info(Mac.task_self(), 20, buf.view_of(), mut n)
+    if r != 0 { return Usage { rss: 0, cpu: 0.0 } }
+    let rss = buf[1]
+    // user and system time of all threads: struct rusage starts with two timevals (seconds, microseconds)
+    let m = Mac.rusage(0, ru.view_of())
+    Usage {
+        rss: rss,
+        cpu: if m == 0 { ru[0].to_f64() + (ru[1] & 4294967295).to_f64() / 1000000.0 + ru[2].to_f64() + (ru[3] & 4294967295).to_f64() / 1000000.0 } else { 0.0 },
+    }
+}
+
+priv fn sorted(v: Vec<f64>) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for x in v {
+        let at = out.len()
+        out.push(x)
+        while at > 0 && out[at - 1] > x {
+            out[at] = out[at - 1]
+            out[at - 1] = x
+            at -= 1
+        }
+    }
+    out
+}
+
+pub fn report(g: Game, st: Stats, secs: f64, u0: Usage, u1: Usage, fps: f64) needs { std.sys.Stdio } {
+    let s = sorted(st.ms)
+    let n = s.len()
+    if n == 0 { return }
+    let at99 = n * 99 / 100
+    let slow = s[if at99 < n { at99 } else { n - 1 }]
+    let mean: f64 = 0.0
+    for x in s { mean += x }
+    say("bench: ${st.frames} frames in $secs s (display $fps Hz), ${st.late} late, ${st.hidden} loops with the window not showing")
+    say("bench: cpu per frame: median ${s[n / 2]} ms, slowest 1% from $slow ms, worst ${s[n - 1]} ms, mean ${mean / n.to_f64()} ms")
+    say("bench: memory at start ${u0.rss / 1024} KB, at end ${u1.rss / 1024} KB")
+    let n = st.frames.to_f64()
+    let names = ["steps", "effects, mascot, bugs", "prebuild+score", "far world", "pillars+gaps", "items+bugs", "fx+mascot", "present", "hud", "commit", "set-up"]
+    for i in 0..11 { say("bench:   ${names[i]}: ${g.prof[i] * 1000.0 / n} ms") }
+    say("bench: process cpu ${u1.cpu - u0.cpu} s over $secs s")
+}
+
+// ---- command line
+
+priv fn num(s: str) -> f64 {
+    std.num.parse_f64(s) ?? 0.0
+}
+
+// Reads "from to" lines: the times (in game seconds) the button is held.
+priv fn read_presses(path: str) -> Vec<f64> needs { Mac } {
+    let out: Vec<f64> = []
+    if Mac.file_text(Mac.k_string(), nsstring(path), 4, .None) is .Some(t) {
+        let text = Mac.utf8(t).to_str() ?? ""
+        for line in std.text.lines(text) {
+            for w in std.text.split_whitespace(line) { out.push(num(w)) }
+        }
+    }
+    out
+}
+
+// --shots DIR SEED PRESSES T1 T2 ...: plays the run without a window and saves the picture at each T (game seconds; or "pN" for
+// the N-th picture). Every picture is 16 ms of the clock, as in the film, and the effects' random numbers are fixed.
+pub fn shots(a: Vec<str>, at: u64) -> u8 needs { Mac, std.Unsafe, std.sys.Stdio } {
+    if a.len() < at + 5 {
+        say("usage: --shots DIR SEED PRESSES_FILE T1 T2 ...")
+        return 2
+    }
+    let dir = a[at + 1]
+    let seed = num(a[at + 2]).to_u64()
+    let presses = read_presses(a[at + 3])
+    let want: Vec<f64> = []
+    let pics: Vec<i64> = []
+    let names: Vec<str> = []
+    let best: u64 = 0
+    let trace = false
+    let dpr = 2.0
+    let size = Size { w: 450.0, h: 800.0 }
+    for i in (at + 4)..a.len() {
+        if a[i] == "mem" {
+            trace = true // prints the memory in use every 400 pictures
+        } else if a[i].starts_with("best=") {
+            best = num(a[i][5..a[i].len()]).to_u64()
+        } else if a[i].starts_with("dpr=") {
+            dpr = num(a[i][4..a[i].len()])
+        } else if a[i].starts_with("size=") {
+            let rest = a[i][5..a[i].len()].clone()
+            let wh = std.text.split(rest, "x")
+            if wh.len() == 2 { size = Size { w: num(wh[0]), h: num(wh[1]) } }
+        } else if a[i].starts_with("p") {
+            names.push("idx-${a[i][1..a[i].len()]}")
+            pics.push(num(a[i][1..a[i].len()]).to_i64())
+            want.push(-1.0)
+        } else {
+            names.push(a[i].clone())
+            pics.push(-1)
+            want.push(num(a[i]))
+        }
+    }
+    let v = View.new(size.w, size.h, dpr)
+    let root = new_layer()
+    Mac.l_bounds(root, rect(0.0, 0.0, v.w, v.h))
+    Mac.l_masks(root, true)
+    let g = Game.new(root, v, false, 12345, false)
+    g.best = best
+    g.start(seed, true)
+    let c = canvas(g.sc.cs, v.wpx, v.hpx)
+    Mac.scale(c, dpr, dpr)
+    let mbuf: Vec<u64> = Vec.filled(12, 0)
+    let mru: Vec<u64> = Vec.filled(18, 0)
+    let held = false
+    let i: i64 = 0
+    let done: u64 = 0
+    let last_t = 0.0
+    for w in want { if w > last_t { last_t = w } }
+    for p in pics { if p.to_f64() * STEP_PIC > last_t { last_t = p.to_f64() * STEP_PIC } }
+    let end = last_t + 0.5
+    while i.to_f64() * STEP_PIC <= end + 1.0 && done < want.len() {
+        let pool = Mac.pool_push()
+        // does the recording hold the button now?
+        let t = g.s[0]
+        let now_held = false
+        let j: u64 = 0
+        while j + 1 < presses.len() {
+            if t >= presses[j] - 0.004 && t < presses[j + 1] - 0.004 && g.s[1] != 2.0 { now_held = true }
+            j += 2
+        }
+        if now_held && !held {
+            g.down_ptr = true
+            g.press()
+        } else if !now_held && held {
+            g.down_ptr = false
+            g.release_check()
+        }
+        held = now_held
+        g.clock = i.to_f64() * STEP_PIC
+        g.frame(if i == 0 { 0.0 } else { STEP_PIC })
+        for n in 0..want.len() {
+            let hit = if pics[n] >= 0 { pics[n] == i } else { want[n] >= 0.0 && g.clock + 0.0005 >= want[n] && g.s[0] + 0.0005 >= want[n] }
+            if hit && want[n] != -2.0 {
+                Mac.clear_rect(c, rect(0.0, 0.0, v.w, v.h))
+                Mac.l_render(root, c)
+                let img = Mac.bitmap_image(c)
+                let name = names[n].clone()
+                let ok = write_png(img, "$dir/shot-$name.png")
+                Mac.release(img)
+                say("shot $name: picture $i, game time ${g.s[0]}, score ${g.s[9]}, ${if ok { "written" } else { "NOT written" }}")
+                want[n] = -2.0
+                pics[n] = -1
+                done += 1
+            }
+        }
+        if trace && i % 400 == 0 { say("picture $i: memory ${usage(mbuf, mru).rss / 1024} KB") }
+        i += 1
+        Mac.pool_pop(pool)
+    }
+    if done < want.len() { say("only $done of ${want.len()} pictures were reached") }
+    0
+}
+
+pub fn window_main(a: Vec<str>) -> u8 needs { Mac, std.Unsafe, std.sys.Stdio } {
+    let kind: u64 = 0
+    let keep_args = false
+    let secs = 30.0
+    let mode = "quit"
+    for i in 0..a.len() {
+        if a[i] == "--bench" {
+            kind = BENCH
+            if i + 1 < a.len() { secs = num(a[i + 1]) }
+            if i + 2 < a.len() { mode = a[i + 2] }
+        } else if a[i] == "--selftest" {
+            kind = SELF
+            if i + 1 < a.len() { mode = a[i + 1] }
+        } else if a[i] == "keep" {
+            keep_args = true // `--selftest MODE keep` reads and writes the saved best score and mute like a normal run
+        }
+    }
+    let app = Mac.shared(Mac.k_app())
+    Mac.set_policy(app, 0)
+    make_menu(app)
+    let sz = window_size()
+    let win = make_window(sz)
+    let cv = Mac.win_content(win)
+    Mac.view_wants_layer(cv, true)
+    let root = Mac.view_layer(cv)
+    Mac.l_masks(root, true)
+    let dpr = Mac.win_scale(win)
+    let v = View.new(sz.w, sz.h, dpr)
+    let keep = kind == 0 || keep_args
+    let g = Game.new(root, v, keep, 1, true)
+    if keep {
+        g.best = load_best()
+        g.set_mute(load_muted())
+    }
+    g.rm = Mac.reduce_motion(Mac.workspace(Mac.k_workspace()))
+    g.fx.rm = g.rm
+    g.start(new_seed(), true)
+    Mac.win_front(win, .None)
+    Mac.activate(app, true)
+    Mac.finish_launching(app)
+    let au = Auto.new(kind, secs, mode)
+    let st = Stats.new()
+    let u0 = usage(st.buf, st.ru)
+    let t0 = Mac.now()
+    run_window(mut g, app, win, mut au, mut st)
+    let u1 = usage(st.buf, st.ru)
+    if kind == BENCH { report(g, st, Mac.now() - t0, u0, u1, Mac.screen_fps(Mac.main_screen(Mac.k_screen())).to_f64()) }
+    if kind == SELF { say("selftest: exited") }
+    0
+}

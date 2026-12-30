@@ -1,0 +1,495 @@
+namespace bloodrunner
+
+// The page's text and buttons on top of the picture: the name, the score and the best, the hint, the sound button, the end screen.
+// Every piece of text is rendered once into an image when it changes; its layer is then only moved, faded and scaled as the page's
+// CSS does (its transitions and animations are reproduced with `bez`, the CSS timing curves).
+
+// ---- timing curves (CSS cubic-bezier) and a value that eases to a new target
+
+pub fn bez(x1: f64, y1: f64, x2: f64, y2: f64, t: f64) -> f64 {
+    if t <= 0.0 { return 0.0 }
+    if t >= 1.0 { return 1.0 }
+    let lo: f64 = 0.0
+    let hi: f64 = 1.0
+    for _i in 0..30 {
+        let u = (lo + hi) / 2.0
+        let m = 1.0 - u
+        let x = 3.0 * m * m * u * x1 + 3.0 * m * u * u * x2 + u * u * u
+        if x < t { lo = u } else { hi = u }
+    }
+    let u = (lo + hi) / 2.0
+    let m = 1.0 - u
+    3.0 * m * m * u * y1 + 3.0 * m * u * u * y2 + u * u * u
+}
+
+pub fn ease(t: f64) -> f64 { bez(0.25, 0.1, 0.25, 1.0, t) }
+pub fn ease_out(t: f64) -> f64 { bez(0.0, 0.0, 0.58, 1.0, t) }
+pub fn ease_in_out(t: f64) -> f64 { bez(0.42, 0.0, 0.58, 1.0, t) }
+
+@derive(Copy) pub struct Tween { from: f64, to: f64, t0: f64, dur: f64 }
+
+pub fn Tween.at(w: Tween, now: f64) -> f64 {
+    if w.dur <= 0.0 { w.to } else { w.from + (w.to - w.from) * ease((now - w.t0) / w.dur) }
+}
+
+pub fn Tween.go(mut w: Tween, target: f64, now: f64) {
+    if target != w.to {
+        w.from = w.at(now)
+        w.to = target
+        w.t0 = now
+    }
+}
+
+// ---- a piece of text as a layer
+
+@derive(Copy) pub struct Shadow { dx: f64, dy: f64, blur: f64, k: Rgba }
+
+pub fn no_shadow() -> Shadow {
+    Shadow { dx: 0.0, dy: 0.0, blur: 0.0, k: rgba(0.0, 0.0, 0.0, 0.0) }
+}
+
+pub struct Label {
+    layer: Id
+    adv: f64 // the text's advance, as CSS counts it (with the letter spacing after the last letter)
+    asc: f64
+    desc: f64
+    pad: f64
+    iw: f64 // the image, in points
+    ih: f64
+    on: bool
+}
+
+pub fn Label.new(parent: Id) -> Label needs { Mac } {
+    let l = new_layer()
+    Mac.l_add(parent, l)
+    Label { layer: l, adv: 0.0, asc: 0.0, desc: 0.0, pad: 0.0, iw: 0.0, ih: 0.0, on: false }
+}
+
+// Renders `text` into the label's image: `kern` extra points after every letter.
+pub fn Label.set(mut l: Label, fonts: Fonts, cs: Id, dpr: f64, text: str, size: f64, weight: f64, kern: f64, k: Rgba, sh: Shadow) needs { Mac } {
+    if text.len() == 0 {
+        Mac.l_contents(l.layer, .None)
+        l.on = false
+        l.adv = 0.0
+        return
+    }
+    let line = fonts.line(text, size, weight, kern)
+    let pad = if sh.blur > 0.0 { (sh.blur * 1.5 + (if sh.dy < 0.0 { 0.0 - sh.dy } else { sh.dy })).ceil() + 2.0 } else { 2.0 }
+    let pw = ((line.w + 2.0 * pad) * dpr).ceil().to_u64()
+    let ph = ((line.asc + line.desc + 2.0 * pad) * dpr).ceil().to_u64()
+    let c = canvas(cs, pw, ph)
+    flipped(c, ph)
+    Mac.scale(c, dpr, dpr)
+    if sh.blur > 0.0 {
+        let comps: Vec<f64> = [sh.k.r, sh.k.g, sh.k.b, sh.k.a]
+        let col = Mac.cg_color(cs, comps.view_of())
+        Mac.set_shadow(c, Size { w: sh.dx * dpr, h: 0.0 - sh.dy * dpr }, sh.blur * dpr, col)
+        Mac.release(col)
+    }
+    fill_color(c, k)
+    line.draw(c, pad, pad + line.asc)
+    let img = Mac.bitmap_image(c)
+    Mac.release(c)
+    Mac.l_contents(l.layer, .Some(img))
+    Mac.release(img)
+    l.adv = line.w
+    l.asc = line.asc
+    l.desc = line.desc
+    l.pad = pad
+    l.iw = pw.to_f64() / dpr
+    l.ih = ph.to_f64() / dpr
+    l.on = true
+    line.free()
+}
+
+// Puts the text with its origin at x and its baseline at y (from the top of a parent that is hp high).
+pub fn Label.put(l: Label, x: f64, y: f64, hp: f64) needs { Mac } {
+    if l.on {
+        Mac.l_transform(l.layer, Affine { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 }) // a frame cannot be set under a transform
+        at(l.layer, x - l.pad, y - l.asc - l.pad, l.iw, l.ih, hp)
+    }
+}
+
+// Puts the text centred on x
+pub fn Label.put_centre(l: Label, cx: f64, y: f64, hp: f64) needs { Mac } {
+    l.put(cx - l.adv / 2.0, y, hp)
+}
+
+// Scales (and moves, by dy up) the label about the point (px, py) from the top, after `put`.
+pub fn Label.pose(l: Label, hp: f64, px: f64, py: f64, s: f64, dy: f64) needs { Mac } {
+    if !l.on { return }
+    let f = Mac.l_frame_get(l.layer)
+    Mac.l_anchor(l.layer, point((px - f.o.x) / f.s.w, (hp - py - f.o.y) / f.s.h))
+    Mac.l_position(l.layer, point(px, hp - py + dy))
+    Mac.l_transform(l.layer, Affine { a: s, b: 0.0, c: 0.0, d: s, tx: 0.0, ty: 0.0 })
+}
+
+// ---- the text and buttons
+
+pub struct Hud {
+    v: View
+    cs: Id
+    fs: f64 // the page's --fs
+    group: Id // name, score, best: they fade out at the end
+    name: Label
+    small: Label
+    score: Label
+    best: Label
+    hint: Label
+    mute: Id
+    muted: bool
+    mute_down: bool
+    // the end screen
+    end: Id
+    panel: Id
+    shade: Id
+    e_score: Label
+    e_best: Label
+    e_again: Label
+    e_foot: Label
+    e_foot2: Label
+    icon_l: Id
+    icon_r: Id
+    // what is showing
+    wait: bool
+    dead: bool
+    hint_text: str
+    hint_off: bool
+    hud_op: Tween
+    hint_op: Tween
+    end_op: Tween
+    end_at: f64
+    pulse_at: f64
+    best_text: str
+    score_text: str
+    end_new: bool
+    end_shown: bool
+    panel_top: f64
+    panel_h: f64
+    again_cy: f64 // the middle of the "run again" line, from the top of the panel
+    last_under: f64
+}
+
+const TEXT: u64 = 0xfff3ea
+
+pub fn Hud.new(fonts: Fonts, cs: Id, root: Id, v: View) -> Hud needs { Mac } {
+    let fs = clampf(minf(v.w * 0.139, v.h * 0.095), 28.0, 84.0)
+    let group = new_layer()
+    at(group, 0.0, 0.0, v.w, v.h, v.h)
+    Mac.l_add(root, group)
+    let name = Label.new(group)
+    let small = Label.new(group)
+    let score = Label.new(group)
+    let best = Label.new(group)
+    let hint = Label.new(root)
+    let mute = new_layer()
+    at(mute, v.w - 52.0, 8.0, 44.0, 44.0, v.h)
+    Mac.l_add(root, mute)
+    // the end screen
+    let end = new_layer()
+    at(end, 0.0, 0.0, v.w, v.h, v.h)
+    Mac.l_opacity(end, 0.0)
+    Mac.l_hidden(end, true)
+    Mac.l_add(root, end)
+    let shade = new_layer()
+    at(shade, 0.0, 0.0, v.w, v.h, v.h)
+    Mac.l_add(end, shade)
+    let panel = new_layer()
+    Mac.l_add(end, panel)
+    let e_score = Label.new(panel)
+    let e_best = Label.new(panel)
+    let e_again = Label.new(panel)
+    let il = new_layer()
+    let ir = new_layer()
+    Mac.l_add(panel, il)
+    Mac.l_add(panel, ir)
+    let e_foot = Label.new(end)
+    let e_foot2 = Label.new(end)
+    let h = Hud {
+        v: v, cs: cs, fs: fs, group: group, name: name, small: small, score: score, best: best, hint: hint,
+        mute: mute, muted: false, mute_down: false,
+        end: end, panel: panel, shade: shade, e_score: e_score, e_best: e_best, e_again: e_again, e_foot: e_foot, e_foot2: e_foot2, icon_l: il, icon_r: ir,
+        wait: true, dead: false, hint_text: "", hint_off: false,
+        hud_op: Tween { from: 1.0, to: 1.0, t0: 0.0, dur: 0.25 },
+        hint_op: Tween { from: 1.0, to: 1.0, t0: 0.0, dur: 0.2 },
+        end_op: Tween { from: 0.0, to: 0.0, t0: 0.0, dur: 0.3 },
+        end_at: -1.0, pulse_at: -1.0, best_text: "", score_text: "", end_new: false, end_shown: false, panel_top: 0.0, panel_h: 0.0, again_cy: 0.0, last_under: 0.0,
+    }
+    h.draw_shade()
+    h.draw_mute()
+    h.draw_footer(fonts)
+    h.draw_name(fonts)
+    h
+}
+
+pub fn Hud.draw_shade(h: Hud) needs { Mac } {
+    let v = h.v
+    let p = pen(h.cs, v.w, v.h, 0.0, 0.0, v.dpr)
+    let g = gradient(h.cs, [stop(0.0, 27.0, 4.0, 16.0, 0.8), stop(1.0, 18.0, 2.0, 9.0, 0.93)])
+    // radial-gradient(ellipse 100% 80% at 50% 42%): radii 100% of the width and 80% of the height
+    Mac.translate(p.ctx, v.w * 0.5, v.h * 0.42)
+    Mac.scale(p.ctx, 1.0, v.h * 0.8 / v.w)
+    Mac.clip_rect(p.ctx, rect(0.0 - v.w * 0.5, (0.0 - v.h * 0.42) * v.w / (v.h * 0.8), v.w, v.h * v.w / (v.h * 0.8)))
+    radial(p.ctx, g, 0.0, 0.0, 0.0, 0.0, 0.0, v.w, true)
+    Mac.release(g)
+    let s = p.finish()
+    Mac.l_contents(h.shade, .Some(s.img))
+    Mac.release(s.img)
+}
+
+// the sound button: a round dark disc with the speaker (crossed out when muted)
+pub fn Hud.draw_mute(h: Hud) needs { Mac } {
+    let v = h.v
+    let p = pen(h.cs, 44.0, 44.0, 0.0, 0.0, v.dpr)
+    let c = p.ctx
+    let pressed = h.mute_down
+    fill_color(c, rgba(27.0, 4.0, 16.0, if pressed { 0.55 } else { 0.32 }))
+    fill_circle(c, 22.0, 22.0, 22.0)
+    Mac.translate(c, 22.0, 22.0)
+    let s = if pressed { 0.92 } else { 1.0 }
+    Mac.scale(c, s, s)
+    Mac.translate(c, -12.0, -12.0) // the 24 x 24 icon
+    stroke_color(c, hex(0xffd9c9))
+    round_lines(c, 2.2)
+    Mac.begin_path(c)
+    Mac.move_to(c, 4.0, 9.5)
+    Mac.line_to(c, 7.2, 9.5)
+    Mac.line_to(c, 12.0, 5.5)
+    Mac.line_to(c, 12.0, 18.5)
+    Mac.line_to(c, 7.2, 14.5)
+    Mac.line_to(c, 4.0, 14.5)
+    Mac.close_path(c)
+    if h.muted {
+        Mac.move_to(c, 16.0, 9.5)
+        Mac.line_to(c, 21.0, 14.5)
+        Mac.move_to(c, 21.0, 9.5)
+        Mac.line_to(c, 16.0, 14.5)
+    } else {
+        svg_arc(c, 15.6, 9.2, 4.0, false, true, 15.6, 14.8)
+        svg_arc(c, 18.2, 6.8, 7.6, false, true, 18.2, 17.2)
+    }
+    Mac.stroke_path(c)
+    let sp = p.finish()
+    Mac.l_contents(h.mute, .Some(sp.img))
+    Mac.release(sp.img)
+}
+
+pub fn Hud.set_muted(mut h: Hud, m: bool) needs { Mac } {
+    h.muted = m
+    h.draw_mute()
+}
+
+pub fn Hud.set_mute_down(mut h: Hud, d: bool) needs { Mac } {
+    if d != h.mute_down {
+        h.mute_down = d
+        h.draw_mute()
+    }
+}
+
+// whether (x, y), in points from the top left, is on the sound button
+pub fn Hud.on_mute(h: Hud, x: f64, y: f64) -> bool {
+    x >= h.v.w - 52.0 && x <= h.v.w - 8.0 && y >= 8.0 && y <= 52.0
+}
+
+pub fn Hud.draw_footer(mut h: Hud, fonts: Fonts) needs { Mac } {
+    let v = h.v
+    let a = rgba(255.0, 185.0, 166.0, 0.72)
+    let sh = no_shadow()
+    h.e_foot.set(fonts, h.cs, v.dpr, "Game rules written in Blood by AI agents", 11.5, 400.0, 0.115, a, sh)
+    h.e_foot2.set(fonts, h.cs, v.dpr, "@unvibe_coding", 11.5, 500.0, 0.115, rgba(255.0, 217.0, 201.0, 0.9), sh)
+    // 11.5px text on a 17.25px line, two lines ending 18px above the bottom: the first baseline at 747.5 + 1.15 + ascent
+    let top = v.h - 18.0 - 34.5
+    h.e_foot.put_centre(v.w / 2.0, top + (17.25 - h.e_foot.asc - h.e_foot.desc) / 2.0 + h.e_foot.asc, v.h)
+    h.e_foot2.put_centre(v.w / 2.0, top + 17.25 + (17.25 - h.e_foot2.asc - h.e_foot2.desc) / 2.0 + h.e_foot2.asc, v.h)
+}
+
+// the title and its line under it (they show while waiting)
+pub fn Hud.draw_name(mut h: Hud, fonts: Fonts) needs { Mac } {
+    let v = h.v
+    let fs = h.fs
+    let sh = Shadow { dx: 0.0, dy: 2.0, blur: 22.0, k: rgba(27.0, 4.0, 16.0, 0.45) }
+    h.name.set(fonts, h.cs, v.dpr, "Blood Runner", fs * 0.9, 800.0, 0.0 - 0.033 * fs * 0.9, hex(TEXT), sh)
+    let ss = maxf(14.0, 0.34 * fs * 0.9)
+    h.small.set(fonts, h.cs, v.dpr, "a fan game, made in Blood", ss, 500.0, 0.005 * ss, hex(0xffd9c9), no_shadow())
+}
+
+// ---- state changes (the page's body classes)
+
+pub fn Hud.set_mode(mut h: Hud, wait: bool, dead: bool) {
+    h.wait = wait
+    h.dead = dead
+    if !dead { h.end_shown = false }
+}
+
+pub fn Hud.set_hint(mut h: Hud, fonts: Fonts, t: str) needs { Mac } {
+    if t.len() > 0 && t != h.hint_text {
+        let fs = clampf(h.fs * 0.36, 15.0, 22.0)
+        h.hint.set(fonts, h.cs, h.v.dpr, t, fs, 500.0, 0.012 * fs, hex(0xffe9dc), Shadow { dx: 0.0, dy: 1.0, blur: 14.0, k: rgba(12.0, 2.0, 6.0, 0.7) })
+        h.hint_text = t.clone()
+    }
+    h.hint_off = t.len() == 0
+}
+
+pub fn Hud.set_score(mut h: Hud, fonts: Fonts, t: str) needs { Mac } {
+    h.score_text = t.clone()
+    let v = h.v
+    h.score.set(fonts, h.cs, v.dpr, t, h.fs, 800.0, 0.0 - 0.033 * h.fs, hex(TEXT), Shadow { dx: 0.0, dy: 2.0, blur: 22.0, k: rgba(27.0, 4.0, 16.0, 0.45) })
+}
+
+pub fn Hud.set_best(mut h: Hud, fonts: Fonts, t: str) needs { Mac } {
+    h.best_text = t.clone()
+    let fs = h.fs * 0.253
+    h.best.set(fonts, h.cs, h.v.dpr, t, fs, 500.0, 0.005 * fs, hex(0xffb9a6), Shadow { dx: 0.0, dy: 1.0, blur: 12.0, k: rgba(27.0, 4.0, 16.0, 0.5) })
+}
+
+pub fn Hud.pulse_score(mut h: Hud, now: f64) {
+    h.pulse_at = now
+}
+
+// The end screen: the score, "new best" or "best N", the line to run again. Lays out like the page's flex column, centred.
+pub fn Hud.show_end(mut h: Hud, fonts: Fonts, score: u64, is_new: bool, prev_best: u64, now: f64) needs { Mac } {
+    let v = h.v
+    let txt = fmt_num(score)
+    let commas = ((txt.len() - 1) / 3).to_f64()
+    let n = txt.len().to_f64() - commas * 0.55
+    let ss = minf(minf(260.0, v.h * 0.2), v.w * 0.88 / (0.62 * maxf(n, 3.6)))
+    let best_fs = clampf(v.w * 0.046, 17.0, 26.0)
+    let again_fs = clampf(v.w * 0.074, 24.0, 36.0)
+    h.e_score.set(fonts, h.cs, v.dpr, txt, ss, 800.0, 0.0 - 0.04 * ss, hex(TEXT), Shadow { dx: 0.0, dy: 4.0, blur: 40.0, k: rgba(255.0, 90.0, 88.0, 0.35) })
+    if is_new {
+        h.e_best.set(fonts, h.cs, v.dpr, "new best", best_fs, 700.0, 0.03 * best_fs, hex(0xffd9b8), Shadow { dx: 0.0, dy: 1.0, blur: 14.0, k: rgba(255.0, 120.0, 90.0, 0.35) })
+    } else {
+        h.e_best.set(fonts, h.cs, v.dpr, "best ${fmt_num(prev_best)}", best_fs, 500.0, 0.01 * best_fs, hex(0xffb9a6), no_shadow())
+    }
+    h.e_again.set(fonts, h.cs, v.dpr, "press space to run again", again_fs, 600.0, 0.005 * again_fs, hex(TEXT), Shadow { dx: 0.0, dy: 2.0, blur: 22.0, k: rgba(255.0, 70.0, 80.0, 0.65) })
+    let score_h = ss * 0.95
+    let best_h = h.e_best.asc + h.e_best.desc
+    let again_h = h.e_again.asc + h.e_again.desc
+    let best_mt = 0.009 * v.h
+    let again_mt = clampf(0.06 * v.h, 26.0, 52.0)
+    let ph = score_h + best_mt + best_h + again_mt + again_h
+    let top = (v.h - ph) / 2.0
+    h.panel_top = top
+    h.panel_h = ph
+    // inside the panel layer, y runs from its top
+    at(h.panel, 0.0, top, v.w, ph, v.h)
+    let cx = v.w / 2.0
+    h.e_score.put_centre(cx, (score_h - h.e_score.asc - h.e_score.desc) / 2.0 + h.e_score.asc, ph)
+    let by = score_h + best_mt
+    if is_new {
+        let iw = 0.6 * best_fs
+        let ih = 0.8 * best_fs
+        let gap = 0.55 * best_fs
+        let total = iw + gap + h.e_best.adv + gap + iw
+        let x0 = cx - total / 2.0
+        draw_drop_icon(h, h.icon_l, iw, ih)
+        draw_drop_icon(h, h.icon_r, iw, ih)
+        at(h.icon_l, x0, by + (best_h - ih) / 2.0, iw, ih, ph)
+        at(h.icon_r, x0 + iw + gap + h.e_best.adv + gap, by + (best_h - ih) / 2.0, iw, ih, ph)
+        Mac.l_hidden(h.icon_l, false)
+        Mac.l_hidden(h.icon_r, false)
+        h.e_best.put(x0 + iw + gap, by + h.e_best.asc, ph)
+    } else {
+        Mac.l_hidden(h.icon_l, true)
+        Mac.l_hidden(h.icon_r, true)
+        h.e_best.put_centre(cx, by + h.e_best.asc, ph)
+    }
+    h.e_again.put_centre(cx, by + best_h + again_mt + h.e_again.asc, ph)
+    h.again_cy = by + best_h + again_mt + again_h / 2.0
+    h.end_new = is_new
+    h.end_shown = true
+    h.end_at = now
+    Mac.l_hidden(h.end, false)
+    h.end_op = Tween { from: 0.0, to: 1.0, t0: now, dur: 0.3 }
+}
+
+// the little drop beside "new best": the page's svg path in a 24 x 32 box fitted to w x h
+priv fn draw_drop_icon(h: Hud, layer: Id, w: f64, ht: f64) needs { Mac } {
+    let p = pen(h.cs, w, ht, 0.0, 0.0, h.v.dpr)
+    let c = p.ctx
+    let s = minf(w / 24.0, ht / 32.0)
+    Mac.translate(c, (w - 24.0 * s) / 2.0, (ht - 32.0 * s) / 2.0)
+    Mac.scale(c, s, s)
+    fill_color(c, hex(0xff8f80))
+    Mac.begin_path(c)
+    Mac.move_to(c, 12.0, 1.0)
+    Mac.curve_to(c, 15.0, 10.0, 23.0, 15.0, 23.0, 21.0)
+    Mac.arc(c, 12.0, 21.0, 11.0, 0.0, PI, 0)
+    Mac.curve_to(c, 1.0, 15.0, 9.0, 10.0, 12.0, 1.0)
+    Mac.close_path(c)
+    Mac.fill_path(c)
+    let sp = p.finish()
+    Mac.l_contents(layer, .Some(sp.img))
+    Mac.release(sp.img)
+}
+
+// ---- every frame
+
+// the page's slow pulse of the line that tells what to press: 1.7 s, opacity 1 to .5 and scale 1 to .965 and back
+@derive(Copy) struct Pulse { o: f64, s: f64 }
+
+priv fn pulse(now: f64, rm: bool) -> Pulse {
+    if rm { return Pulse { o: 1.0, s: 1.0 } }
+    let p = now / 1.7 - (now / 1.7).floor()
+    let e = if p < 0.5 { ease_in_out(p * 2.0) } else { 1.0 - ease_in_out((p - 0.5) * 2.0) }
+    Pulse { o: 1.0 - 0.5 * e, s: 1.0 - 0.035 * e }
+}
+
+// `hint_y`: where the hint's top is (the page's --hty); rm: reduced motion
+pub fn Hud.update(mut h: Hud, now: f64, hint_y: f64, rm: bool) needs { Mac } {
+    let v = h.v
+    let fs = h.fs
+    // the top block: the name while waiting, otherwise the score, and the best under it
+    h.hud_op.go(if h.dead { 0.0 } else { 1.0 }, now)
+    Mac.l_opacity(h.group, h.hud_op.at(now).to_f32())
+    let top = 0.115 * v.h
+    let cx = v.w / 2.0
+    let line_gap = 0.17 * fs
+    let hud_h: f64 = 0.0
+    if h.wait {
+        let nfs = fs * 0.9
+        let ssz = maxf(14.0, 0.34 * nfs)
+        Mac.l_hidden(h.name.layer, false)
+        Mac.l_hidden(h.small.layer, false)
+        Mac.l_hidden(h.score.layer, true)
+        h.name.put_centre(cx, top + (nfs - h.name.asc - h.name.desc) / 2.0 + h.name.asc, v.h)
+        let stop = top + nfs + 0.3 * ssz
+        h.small.put_centre(cx, stop + (ssz - h.small.asc - h.small.desc) / 2.0 + h.small.asc, v.h)
+        hud_h = nfs + 0.3 * ssz + ssz
+    } else {
+        Mac.l_hidden(h.name.layer, true)
+        Mac.l_hidden(h.small.layer, true)
+        Mac.l_hidden(h.score.layer, false)
+        h.score.put_centre(cx, top + (fs - h.score.asc - h.score.desc) / 2.0 + h.score.asc, v.h)
+        // the score pops when an item is collected: scale about the middle, 60% down
+        let t = (now - h.pulse_at) / 0.24
+        if h.pulse_at >= 0.0 && t < 1.0 {
+            let s = if t < 0.5 { 1.0 + 0.16 * ease_out(t * 2.0) } else { 1.16 - 0.16 * ease_out((t - 0.5) * 2.0) }
+            h.score.pose(v.h, cx, top + 0.6 * fs, s, 0.0)
+        } else {
+            h.score.pose(v.h, cx, top + 0.6 * fs, 1.0, 0.0)
+        }
+        hud_h = fs
+    }
+    let bfs = fs * 0.253
+    h.best.put_centre(cx, top + hud_h + line_gap + (bfs - h.best.asc - h.best.desc) / 2.0 + h.best.asc, v.h)
+    // the hint
+    h.hint_op.go(if h.hint_off { 0.0 } else { 1.0 }, now)
+    let hfs = clampf(fs * 0.36, 15.0, 22.0)
+    let hy = minf(hint_y, v.h - 52.0)
+    let pl = pulse(now, rm)
+    Mac.l_opacity(h.hint.layer, (h.hint_op.at(now) * pl.o).to_f32())
+    h.hint.put_centre(cx, hy + h.hint.asc, v.h)
+    h.hint.pose(v.h, cx, hy + (h.hint.asc + h.hint.desc) / 2.0, pl.s, 0.0)
+    // the end screen: it fades in, and its panel rises into place; hidden at once when a new run begins
+    if !h.end_shown {
+        Mac.l_hidden(h.end, true)
+        return
+    }
+    Mac.l_opacity(h.end, h.end_op.at(now).to_f32())
+    let u = bez(0.16, 1.0, 0.3, 1.0, (now - h.end_at) / (if rm { 0.001 } else { 0.5 }))
+    let k = 0.97 + 0.03 * u
+    Mac.l_transform(h.panel, Affine { a: k, b: 0.0, c: 0.0, d: k, tx: 0.0, ty: 0.0 - 34.0 * (1.0 - u) })
+    Mac.l_opacity(h.e_again.layer, pl.o.to_f32())
+    h.e_again.pose(h.panel_h, cx, h.again_cy, pl.s, 0.0)
+}
