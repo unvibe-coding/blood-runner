@@ -42,7 +42,7 @@ It has only been tried on one Mac so far.
 
 ## What is where
 
-- `rules/`: the rules of the game in Blood, their description (`SPEC.md`) and 51 checks. `rules/build.sh` compiles and checks them (needs Node). Both versions use the same rules file.
+- `rules/`: the rules of the game in Blood, their description (`SPEC.md`) and 64 checks. `rules/build.sh` compiles and checks them (needs Node). Both versions use the same rules file.
 - `game/`: the web page. `mac/`: the Mac app.
 - `experiment/`: can AI agents write a language they have never seen? Six tried, three of them without instructions. The same rules are there in C, Rust and Python too.
 - [`RESULTS.md`](RESULTS.md): what came out, with all numbers.

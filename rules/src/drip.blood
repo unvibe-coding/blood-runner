@@ -1,13 +1,11 @@
 namespace drip
 
-// State slots (all f64): see SPEC.md. Mine: 12 jump buffer, 13 coyote, 14 previous held, 15 bounce, 16 rng, 17 walked off an edge.
+// State slots (all f64): see SPEC.md. Mine: 12 jump buffer, 13 coyote, 14 previous held, 15 bounce, 16 rng, 17 walked off an edge, 18 kinds of bug that have joined.
 
 const DT: f64 = 1.0 / 120.0
 const FOOT: f64 = 14.0
 const BODY_H: f64 = 44.0
 const STEP_UP: f64 = 24.0
-const BUG_H: f64 = 26.0
-const BUG_SPEED: f64 = 30.0
 const BOUNCE_V: f64 = 460.0
 const ITEM_R: f64 = 14.0
 const DEATH_Y: f64 = -120.0
@@ -34,7 +32,38 @@ priv fn fabs(a: f64) -> f64 {
 }
 
 priv fn speed_at(d: f64) -> f64 {
-    fmin(340.0, 180.0 + d / 187.5)
+    fmin(420.0, 180.0 + d / 90.0)
+}
+
+// The four kinds of bug: 0 beetle, 1 mosquito, 2 flea, 3 tick.
+priv fn bug_h(kind: f64) -> f64 {
+    if kind == 1.0 { 20.0 } else if kind == 2.0 { 22.0 } else if kind == 3.0 { 38.0 } else { 26.0 }
+}
+
+priv fn bug_half(kind: f64) -> f64 {
+    if kind == 1.0 { 26.0 } else if kind == 2.0 { 22.0 } else if kind == 3.0 { 34.0 } else { 26.0 }
+}
+
+priv fn bug_speed(kind: f64) -> f64 {
+    if kind == 1.0 { 45.0 } else if kind == 2.0 { 60.0 } else if kind == 3.0 { 12.0 } else { 30.0 }
+}
+
+// Distance at which kind n joins the game.
+priv fn join_at(n: f64) -> f64 {
+    if n == 1.0 { 1500.0 } else if n == 2.0 { 3500.0 } else { 6000.0 }
+}
+
+// How high the bug's feet are above the pillar: the mosquito hovers, the flea sits 0.4 s and hops 0.8 s.
+priv fn bug_y(kind: f64, clock: f64) -> f64 {
+    if kind == 1.0 {
+        56.0 + 7.0 * (5.0 * clock).sin()
+    } else if kind == 2.0 {
+        let c: f64 = clock - 1.2 * (clock / 1.2).floor()
+        let w: f64 = (c - 0.4) / 0.8
+        if c < 0.4 { 0.0 } else { 280.0 * w * (1.0 - w) }
+    } else {
+        0.0
+    }
 }
 
 // mulberry32, its 32-bit state lives in slot 16
@@ -51,7 +80,7 @@ priv fn rnd(mut s: [f64]) -> f64 {
 // Makes pillar record i (and its 4 items) after a pillar ending at ax1 with height atop.
 priv fn spawn(mut s: [f64], i: u64, ax1: f64, atop: f64, da: f64, allow_bug: bool) {
     let v: f64 = speed_at(da)
-    let k: f64 = fmin(1.0, fmax(0.0, da / 30000.0))
+    let k: f64 = fmin(1.0, fmax(0.0, da / 20000.0))
     let lo: f64 = atop - (40.0 + 50.0 * k)
     let hi: f64 = atop + (30.0 + 30.0 * k)
     let r0: f64 = rnd(mut s)
@@ -63,7 +92,16 @@ priv fn spawn(mut s: [f64], i: u64, ax1: f64, atop: f64, da: f64, allow_bug: boo
     let r1: f64 = rnd(mut s)
     let gap: f64 = reach * (0.25 + 0.25 * k + (0.13 + 0.12 * k) * r1)
     let r2: f64 = rnd(mut s)
-    let has_bug: bool = allow_bug && r2 < 0.10 + 0.50 * k
+    let r7: f64 = rnd(mut s)
+    let r8: f64 = rnd(mut s)
+    // a kind that has not joined yet comes on the first pillar past its distance, one new kind per pillar
+    let joined: f64 = s[18]
+    let join: bool = allow_bug && joined < 4.0 && da >= join_at(joined)
+    let has_bug: bool = join || (allow_bug && r2 < 0.25 + 0.65 * k)
+    let kind: f64 = if join { joined } else { (r7 * joined).floor() }
+    if join {
+        s[18] = joined + 1.0
+    }
     let r3: f64 = rnd(mut s)
     let w0: f64 = v * (1.3 - 0.4 * k + (0.7 - 0.2 * k) * r3)
     let w: f64 = if has_bug { fmax(w0, 1.5 * v + 60.0) } else { w0 }
@@ -83,12 +121,18 @@ priv fn spawn(mut s: [f64], i: u64, ax1: f64, atop: f64, da: f64, allow_bug: boo
         s[p + 5] = if r5 < 0.5 { 0.0 - 1.0 } else { 1.0 }
         s[p + 6] = bmin
         s[p + 7] = bmax
+        s[272 + i] = kind
+        s[284 + i] = bug_y(kind, 1.2 * r8)
+        s[296 + i] = 1.2 * r8
     } else {
         s[p + 3] = 0.0
         s[p + 4] = 0.0
         s[p + 5] = 1.0
         s[p + 6] = 0.0
         s[p + 7] = 0.0
+        s[272 + i] = 0.0
+        s[284 + i] = 0.0
+        s[296 + i] = 0.0
     }
     let r6: f64 = rnd(mut s)
     let q: u64 = 128 + 12 * i
@@ -140,6 +184,7 @@ pub fn drip_init(mut state: [f64], seed: u32, wait: u32) {
     state[6] = 180.0
     let s0: u64 = ((seed.to_u64() * 2654435761) & 4294967295) ^ 2779096485
     state[16] = s0.to_f64()
+    state[18] = 1.0
     let d1: f64 = rnd(mut state)
     let d2: f64 = rnd(mut state)
     state[32] = 0.0 - 600.0
@@ -277,11 +322,14 @@ pub fn drip_step(mut state: [f64], held: u32) {
     state[12] = fmax(0.0, state[12] - DT)
     state[13] = fmax(0.0, state[13] - DT)
 
-    // bugs walk
+    // bugs walk (a flea only in the air)
     for i in 0..NP {
         let p: u64 = 32 + 8 * i
         if state[p + 3] == 1.0 {
-            let nx: f64 = state[p + 4] + state[p + 5] * BUG_SPEED * DT
+            let kind: f64 = state[272 + i]
+            state[296 + i] += DT
+            state[284 + i] = bug_y(kind, state[296 + i])
+            let nx: f64 = if kind == 2.0 && state[284 + i] <= 0.0 { state[p + 4] } else { state[p + 4] + state[p + 5] * bug_speed(kind) * DT }
             if nx >= state[p + 7] {
                 state[p + 4] = state[p + 7]
                 state[p + 5] = 0.0 - 1.0
@@ -301,17 +349,21 @@ pub fn drip_step(mut state: [f64], held: u32) {
     for i in 0..NP {
         let p: u64 = 32 + 8 * i
         if state[p + 3] == 1.0 {
-            let top: f64 = state[p + 2]
+            let kind: f64 = state[272 + i]
+            let b: f64 = state[p + 2] + state[284 + i]
+            let bh: f64 = bug_h(kind)
+            let half: f64 = bug_half(kind)
             let bx: f64 = fabs(state[2] - state[p + 4])
             let y: f64 = state[3]
-            if y < top + BUG_H && y + BODY_H > top {
-                if state[5] == 0.0 && state[4] < 0.0 && y >= top + BUG_H - 14.0 && bx < 34.0 {
+            if y < b + bh && y + BODY_H > b {
+                if state[5] == 0.0 && state[4] < 0.0 && y >= b + bh - 14.0 && bx < half + 8.0 {
                     state[p + 3] = 2.0
+                    state[8] += kind + 1.0
                     state[4] = BOUNCE_V
                     state[15] = 1.0
                     state[17] = 0.0
                     popped = true
-                } else if bx < 26.0 {
+                } else if bx < half {
                     if !died {
                         cause = 2.0
                     }

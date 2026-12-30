@@ -54,7 +54,10 @@ const PENT = [0, 2, 4, 7, 9, 12, 14, 16];
 const sfx = {
   jump() { if (!live()) return; tone('sine', 240, 560, 0.15, 0.2); tone('sine', 480, 1100, 0.08, 0.04); }, // the quietest: it plays most often
   collect(n) { if (!live()) return; const f = 620 * 2 ** (PENT[Math.min(n, 7)] / 12); tone('sine', f * 0.78, f * 1.32, 0.12, 0.5); tone('sine', f * 2.6, f * 3.3, 0.05, 0.05, 0.012); },
-  pop() { if (!live()) return; tone('sine', 210, 50, 0.17, 0.95); tone('triangle', 540, 170, 0.05, 0.2); noise(0.035, 'highpass', 2600, 2600, 0.7, 0.22); },
+  pop(k) { if (!live()) return; if (k === 3) { tone('sine', 150, 34, 0.3, 1); tone('triangle', 330, 80, 0.09, 0.25); noise(0.2, 'lowpass', 1500, 180, 0.9, 0.55); for (let i = 0; i < 3; i++) tone('sine', 300 + Math.random() * 300, 640 + Math.random() * 400, 0.05, 0.09, 0.1 + i * 0.07); return; } tone('sine', 210, 50, 0.17, 0.95); tone('triangle', 540, 170, 0.05, 0.2); noise(0.035, 'highpass', 2600, 2600, 0.7, 0.22); }, // tick: deeper, wetter
+  whine() { if (!live()) return; const r = 0.94 + Math.random() * 0.12; tone('triangle', 540 * r, 610 * r, 0.32, 0.06, 0, 0.06); tone('sine', 1080 * r, 1250 * r, 0.32, 0.02, 0, 0.06); }, // a mosquito comes into view
+  hop() { if (!live()) return; const r = 0.94 + Math.random() * 0.12; tone('sine', 360 * r, 1250 * r, 0.07, 0.11); tone('sine', 1250 * r, 640 * r, 0.09, 0.045, 0.05); }, // a tiny spring
+  fast() { if (!live()) return; noise(0.4, 'bandpass', 300, 2600, 1.1, 0.22); tone('sine', 220, 520, 0.3, 0.06); }, // the pace goes up
   burst() { if (!live()) return; noise(0.5, 'bandpass', 2600, 380, 1.3, 0.6); tone('sine', 580, 100, 0.4, 0.4); for (let i = 0; i < 4; i++) tone('sine', 420 + Math.random() * 500, 900 + Math.random() * 700, 0.06, 0.14, 0.08 + i * 0.07 + Math.random() * 0.04); },
   land(s) { if (!live()) return; tone('sine', 150, 60, 0.1, 0.1 + 0.22 * s); },
 };
@@ -76,7 +79,7 @@ async function loadWasm() {
 
 // ---------------------------------------------------------------- page
 const cv = $('c'), g = cv.getContext('2d', { alpha: false });
-const el = { score: $('score'), best: $('best'), hint: $('hint'), hintText: $('hintText'), mute: $('mute'), end: $('end'), endScore: $('endScore'), endBest: $('endBest'), share: $('share'), shareText: $('shareText') };
+const el = { fast: $('fast'), score: $('score'), best: $('best'), hint: $('hint'), hintText: $('hintText'), mute: $('mute'), end: $('end'), endScore: $('endScore'), endBest: $('endBest'), share: $('share'), shareText: $('shareText') };
 const V = { W: 390, H: 844, dpr: 1, scale0: 1, scale: 1, px: 105, baseY: 574, ps0: 1 / 3, vw: 360, camY: 0 };
 const COL = ['#ea1233', '#ffd9b8', '#0b0206', '#ff8f80', '#fff3ea'];
 let gapG = null, edgeLG = null, sideG = null, spr = null, layers = null, moon = null, skyG = null, bodyG = null, bleedG = null, gen = 0, mg = null, rimG = null, lightG = null;
@@ -105,10 +108,10 @@ function tokenSprite(d) { // the item from the picture: cream disc, red ring, re
     x.fillStyle = '#b80f2c'; x.beginPath(); x.moveTo(0, -r * 0.5); x.bezierCurveTo(r * 0.1, -r * 0.2, r * 0.42, 0, r * 0.42, r * 0.2); x.arc(0, r * 0.2, r * 0.42, 0, PI); x.bezierCurveTo(-r * 0.42, 0, -r * 0.1, -r * 0.2, 0, -r * 0.5); x.fill();
   });
 }
-function plusSprite(d) { // the "+5" that rises from a collected item
+function plusSprite(d, n) { // the "+5" that rises from a collected item, "+10".."+20" from a popped bug
   return sprite(36, 22, 18, 11, d, x => {
-    x.font = '800 13px Geist, ui-sans-serif, system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
-    x.lineWidth = 3.6; x.strokeStyle = 'rgba(70,2,22,.55)'; x.strokeText('+5', 0, 0.5); x.fillStyle = '#fff3ea'; x.fillText('+5', 0, 0.5);
+    x.font = '800 13px Geist, ui-sans-serif, system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round'; n = '+' + n;
+    x.lineWidth = 3.6; x.strokeStyle = 'rgba(70,2,22,.55)'; x.strokeText(n, 0, 0.5); x.fillStyle = '#fff3ea'; x.fillText(n, 0, 0.5);
   });
 }
 function softSprite(d, w, h, stops) { return sprite(w, h, w / 2, h / 2, d, x => { x.scale(1, h / w); x.fillStyle = radial(x, 0, 0, w / 2, stops); x.beginPath(); x.arc(0, 0, w / 2, 0, TAU); x.fill(); }); }
@@ -227,7 +230,7 @@ function buildLayers() {
 }
 
 function freeGfx() { // everything layout() is about to build again
-  free(skyG); if (spr) { for (const k of ['drop', 'token', 'glow', 'shadow', 'flash', 'plus']) free(spr[k]?.c); free(spr.pieces?.strip); free(spr.pieces?.end); }
+  free(skyG); if (spr) { for (const k of ['drop', 'token', 'glow', 'shadow', 'flash']) free(spr[k]?.c); spr.plus.forEach(q => free(q.c)); free(spr.pieces?.strip); free(spr.pieces?.end); }
   if (layers) for (const L of [...layers, ...layers.motes]) free(L.c);
   if (moon) { free(moon.halo.c); free(moon.disc.c); }
   for (const k of caps) { free(k.c); k.c = null; k.gen = -1; }
@@ -253,9 +256,10 @@ function layout() {
   sideG = g.createLinearGradient(4, 0, 34, 0); sideG.addColorStop(0, 'rgba(255,200,176,0)'); sideG.addColorStop(0.55, 'rgba(255,200,176,.26)'); sideG.addColorStop(1, 'rgba(255,200,176,0)');
   gapG = g.createLinearGradient(0, 0, 0, 300); for (const [o, c] of [[0, 'rgba(120,10,34,0)'], [0.12, 'rgba(150,12,38,.22)'], [0.45, 'rgba(214,22,52,.62)'], [1, 'rgba(255,46,64,.96)']]) gapG.addColorStop(o, c); // a deep pool glowing up
   edgeLG = g.createLinearGradient(0, 11, 0, 300); for (const [o, c] of [[0, 'rgba(255,90,96,.14)'], [0.5, 'rgba(255,70,84,.26)'], [1, 'rgba(255,70,84,.5)']]) edgeLG.addColorStop(o, c); // the glow touches the pillars' edges
+  bellyG = radial(g, 30, -37, 22, [[0, '#ff8a78'], [0.4, '#f3193b'], [1, '#8f0420']], 20, -45, 2); tickG = radial(g, 8, -54, 86, [[0, '#d11a36'], [0.5, '#8a0c24'], [1, '#2e0510']], -30, -76, 6);
   const pd = d * 1.15;
   spr = {
-    capD: d, drop: dropSprite(pd), token: tokenSprite(pd),
+    capD: d, drop: dropSprite(pd), token: tokenSprite(pd), plus: [], // plus: "+5".."+20", made when first needed (the font must be there)
     glow: softSprite(d * 0.6, 150, 150, [[0, 'rgba(255,104,96,.62)'], [0.45, 'rgba(255,64,76,.27)'], [1, 'rgba(255,64,76,0)']]),
     shadow: softSprite(d, 60, 16, [[0, 'rgba(48,0,12,.62)'], [0.6, 'rgba(48,0,12,.3)'], [1, 'rgba(48,0,12,0)']]),
     flash: softSprite(d * 0.6, 80, 80, [[0, 'rgba(255,236,214,.9)'], [0.4, 'rgba(255,200,170,.35)'], [1, 'rgba(255,200,170,0)']]),
@@ -312,7 +316,7 @@ function drawFx(x, front) {
     else if (k === D_RING) { const u = 1 - f; x.globalAlpha = f * 0.85; x.strokeStyle = COL[FX.col[i]]; x.lineWidth = 0.5 + 1.8 * f; x.beginPath(); x.arc(px, py, s * (0.25 + 0.75 * (1 - f * f)), 0, TAU); x.stroke(); x.globalAlpha = 1; void u; }
     else if (k === D_SPARK) { const a = Math.min(1, f * 4), r = s * (0.5 + f * 0.5); x.globalAlpha = a; x.fillStyle = COL[FX.col[i]]; x.beginPath(); x.moveTo(px, py - r); x.quadraticCurveTo(px, py, px + r * 0.6, py); x.quadraticCurveTo(px, py, px, py + r); x.quadraticCurveTo(px, py, px - r * 0.6, py); x.quadraticCurveTo(px, py, px, py - r); x.fill(); x.globalAlpha = 1; }
     else if (k === D_STAIN) { x.globalAlpha = Math.min(1, f * 2.5); x.fillStyle = COL[FX.col[i]]; x.beginPath(); x.ellipse(px, py + 4.2, s * 1.6, s * 0.55 * (0.4 + 0.6 * f), 0, 0, TAU); x.fill(); x.globalAlpha = 1; }
-    else if (k === D_TEXT) { if (spr.plus) { const u = 1 - f; put(x, spr.plus, px, py, Math.min(1, u * 12) * (f < 0.5 ? f / 0.5 : 1)); } }
+    else if (k === D_TEXT) { const q = spr.plus[FX.col[i]]; if (q) put(x, q, px, py, Math.min(1, (1 - f) * 12) * (f < 0.5 ? f / 0.5 : 1)); }
     else if (k === D_FLASH) { const r = s * (1.3 - f * 0.5); x.globalAlpha = f; x.drawImage(spr.flash.c, px - r, py - r, r * 2, r * 2); x.globalAlpha = 1; }
   }
 }
@@ -334,7 +338,7 @@ function wallCheck(dt) {
   mas.wl += ((hit >= 0 ? 1 : 0) - mas.wl) * Math.min(1, dt * 16);
 }
 // bugs that were popped: squash flat, then fall off
-const BF = Array.from({ length: 8 }, () => ({ on: false, x: 0, y: 0, vx: 0, vy: 0, rot: 0, vr: 0, t: 0, dir: 1 }));
+const BF = Array.from({ length: 8 }, () => ({ on: false, x: 0, y: 0, vx: 0, vy: 0, rot: 0, vr: 0, t: 0, dir: 1, k: 0, c: 0 }));
 function updateBugFall(dt) { for (const b of BF) if (b.on) { b.t += dt; if (b.t > 0.14) { b.vy -= 1500 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.rot += b.vr * dt; if (b.y < -400) b.on = false; } } }
 
 // the trail: a ribbon that thins out and breaks into drops
@@ -388,7 +392,7 @@ const mas = { phase: 0, sq: 0, sqv: 0, blinkAt: 2, blinkT: -1, happy: 0, hx: 0, 
 const HAT_TIP = [9, -17]; // where the tip of the hat rests; the spring moves it
 let hatObj = { on: false, x: 0, y: 0, vx: 0, vy: 0, rot: 0, vr: 0, t: 0, rest: false };
 const BUG_BODY = new Path2D('M-62-10a62 66 0 0 1 124 0q-62 16-124 0z'), BUG_WING = new Path2D('M4-75Q14-40 6-6'), BUG_GLOSS = new Path2D('M22-66a52 52 0 0 1 32 40');
-let hatG = null, HXV = 0, HYV = 0;
+let hatG = null, HXV = 0, HYV = 0, bellyG = null, tickG = null;
 const BODYP = new Path2D('M0 -55C14.6 -55 25 -44.4 25 -31C25 -17.6 14.6 -7 0 -7C-14.6 -7 -25 -17.6 -25 -31C-25 -44.4 -14.6 -55 0 -55Z'); // a ball, widest in the middle, broad round top
 const OUTSIDE = new Path2D(); OUTSIDE.rect(-300, -300, 600, 600); OUTSIDE.addPath(BODYP); // with 'evenodd': everything but the body
 function limb(x, x0, y0, r0, x1, y1, r1) { // a tapered capsule (x is a context or a Path2D): the plump arms and legs
@@ -481,30 +485,71 @@ function drawMascot(x, ix, iy, S) {
   if (HAT) { x.save(); x.translate(3.2, -53.4); x.rotate(0.3); drawHat(x, HAT_TIP[0] + m.hx, HAT_TIP[1] + m.hy); x.restore(); }
   x.restore();
 }
-function drawBug(x, bx, top, dir, t, sx, sy, rot, ph) {
-  x.save(); x.translate(bx, -top + 1.4); if (rot) x.rotate(rot); x.scale(0.38 * (dir > 0 ? -1 : 1) * sx, 0.38 * sy);
-  const w = t * 9 + ph, bob = Math.abs(Math.sin(w)) * 2.4; x.translate(0, -bob);
-  x.strokeStyle = '#0b0206'; x.lineWidth = 9; x.lineCap = 'round'; x.beginPath();
-  const legs = [[-44, -14, -66, 0], [-20, -8, -28, 6], [20, -8, 28, 6], [44, -14, 66, 0]];
-  for (let i = 0; i < 4; i++) { const [a, b, c, d] = legs[i], p = w + (i === 0 || i === 3 ? 0 : PI); x.moveTo(a, b); x.lineTo(c + Math.sin(p) * 7, d - Math.max(0, Math.cos(p)) * 8 + bob); }
-  const sw = Math.sin(t * 3.4 + ph) * 7, sw2 = Math.sin(t * 3.4 + ph + 1.7) * 7;
-  x.moveTo(-26, -74); x.quadraticCurveTo(-36 + sw * 0.5, -100, -58 + sw, -104 + Math.abs(sw) * 0.4); x.moveTo(-6, -80); x.quadraticCurveTo(-4 + sw2 * 0.4, -108, 18 + sw2, -116 + Math.abs(sw2) * 0.3);
-  x.stroke();
-  x.fillStyle = '#0b0206'; x.fill(BUG_BODY);
-  x.lineWidth = 5; x.strokeStyle = '#5a1226'; x.stroke(BUG_WING);
-  x.strokeStyle = 'rgba(255,106,85,.75)'; x.stroke(BUG_GLOSS);
-  x.fillStyle = '#ffe9d6'; x.beginPath(); x.arc(-34, -34, 11, 0, TAU); x.fill();
-  x.fillStyle = '#0b0206'; x.beginPath(); x.arc(-37, -33, 5, 0, TAU); x.fill();
-  x.restore();
+const ell = (p, l) => { for (const [a, b, c, d] of l) { p.moveTo(a + c, b); p.ellipse(a, b, c, d, 0, 0, TAU); } return p; };
+const BH = [26, 20, 22, 38], K = '#0b0206'; // BH: the touch boxes' heights (rules)
+const MOS = ell(new Path2D(), [[-40, -42, 11, 10], [-16, -46, 19, 14], [6, -42, 16, 11], [30, -38, 25, 21]]), MOS_BELLY = ell(new Path2D(), [[30, -37, 19.5, 16.5]]);
+const FLEA = ell(new Path2D('M-24-50L-46-45L-26-41zM15-56L26-60L19-48zM20-42L31-43L22-31zM19-28L30-24L18-17z'), [[0, -34, 19, 30], [-13, -58, 12, 11]]), TICK = ell(new Path2D(), [[8, -54, 80, 46]]), TICK_HEAD = ell(new Path2D(), [[-70, -22, 13, 11]]);
+const eye = (x, cx, cy, r) => { x.fillStyle = '#ffe9d6'; x.beginPath(); x.arc(cx, cy, r, 0, TAU); x.fill(); x.fillStyle = K; x.beginPath(); x.arc(cx - r * 0.27, cy + r * 0.1, r * 0.46, 0, TAU); x.fill(); };
+const BUGS = [ // design units (0.38 world), feet at 0, facing left
+  (x, t, ph) => { // beetle: a dome with a wing line and a gloss, legs that walk
+    const w = t * 9 + ph, bob = Math.abs(Math.sin(w)) * 2.4; x.translate(0, -bob);
+    x.strokeStyle = K; x.lineWidth = 9; x.lineCap = 'round'; x.beginPath();
+    const legs = [[-44, -14, -66, 0], [-20, -8, -28, 6], [20, -8, 28, 6], [44, -14, 66, 0]];
+    for (let i = 0; i < 4; i++) { const [a, b, c, d] = legs[i], p = w + (i === 0 || i === 3 ? 0 : PI); x.moveTo(a, b); x.lineTo(c + Math.sin(p) * 7, d - Math.max(0, Math.cos(p)) * 8 + bob); }
+    const sw = Math.sin(t * 3.4 + ph) * 7, sw2 = Math.sin(t * 3.4 + ph + 1.7) * 7;
+    x.moveTo(-26, -74); x.quadraticCurveTo(-36 + sw * 0.5, -100, -58 + sw, -104 + Math.abs(sw) * 0.4); x.moveTo(-6, -80); x.quadraticCurveTo(-4 + sw2 * 0.4, -108, 18 + sw2, -116 + Math.abs(sw2) * 0.3);
+    x.stroke();
+    x.fillStyle = K; x.fill(BUG_BODY);
+    x.lineWidth = 5; x.strokeStyle = '#5a1226'; x.stroke(BUG_WING);
+    x.strokeStyle = 'rgba(255,106,85,.75)'; x.stroke(BUG_GLOSS);
+    eye(x, -34, -34, 11);
+  },
+  (x, t, ph) => { // mosquito: long legs hanging, pale wings, thin snout, a belly full of blood
+    const w = t * 3 + ph, s = Math.sin(w);
+    x.lineCap = x.lineJoin = 'round'; x.strokeStyle = K; x.lineWidth = 3.4; x.beginPath();
+    for (let i = 0; i < 3; i++) { const a = -26 + i * 14, q = Math.sin(w + i * 1.7) * 4, o = (i - 1) * 7; x.moveTo(a, -42); x.lineTo(a - 12 + o + q * 0.5, -24); x.lineTo(a - 4 + o + q, -4); }
+    x.stroke(); x.translate(0, -6); x.beginPath(); x.moveTo(-50, -40); x.quadraticCurveTo(-72, -42, -92, -26 + s * 1.5); x.stroke();
+    for (let i = 0; i < 2; i++) { x.save(); x.translate(-14 + i * 6, -56); x.rotate(-1.05 - i * 0.55 + Math.sin(t * 60 + i * 2) * 0.4); x.beginPath(); x.ellipse(30, 0, 32, 8.5, 0, 0, TAU); x.fillStyle = 'rgba(255,226,214,.42)'; x.fill(); x.strokeStyle = 'rgba(255,210,196,.65)'; x.lineWidth = 1.6; x.stroke(); x.restore(); }
+    x.fillStyle = K; x.fill(MOS); x.globalAlpha = 0.5 + 0.15 * s; x.drawImage(spr.glow.c, -25, -86, 100, 100); x.globalAlpha = 1;
+    x.fillStyle = bellyG; x.fill(MOS_BELLY); x.strokeStyle = 'rgba(255,226,208,.85)'; x.lineWidth = 3.4; x.beginPath(); x.arc(30, -37, 13.5, 3.6, 4.6); x.stroke();
+    eye(x, -43, -44, 7.5);
+  },
+  (x, t, ph, c) => { // flea: tall, narrow, big folded hind legs; squashes before the hop, stretches in the air
+    const w = (c - 0.4) / 0.8, q = c < 0.4 ? clamp((c - 0.27) / 0.13, 0, 1) : 0, a = c < 0.4 ? 0 : Math.abs(1 - 2 * w);
+    x.scale(1 + 0.3 * q - 0.16 * a, 1 - 0.3 * q + 0.2 * a);
+    const kx = 46 + 4 * a - 8 * q, ky = -42 + 26 * a + 6 * q, fx = 52 + 8 * a - 10 * q, fy = -5 - 12 * a; // the hind leg: thigh, shin, foot
+    x.fillStyle = K; x.beginPath(); limb(x, 9, -20, 13, kx, ky, 6.5); limb(x, kx, ky, 5.5, fx, fy, 4.2); limb(x, fx, fy, 4.2, fx - 17, fy + 1.5, 3.4); x.fill();
+    x.strokeStyle = K; x.lineCap = x.lineJoin = 'round'; x.lineWidth = 4; x.beginPath(); x.moveTo(-12, -14); x.lineTo(-24, -6 - 10 * a); x.lineTo(-32, -2 - 12 * a); x.moveTo(-2, -10); x.lineTo(-8, -3 - 8 * a);
+    x.moveTo(-18, -64); x.quadraticCurveTo(-26, -76, -38, -74); x.moveTo(-10, -66); x.quadraticCurveTo(-12, -80, -24, -84); x.stroke();
+    x.fillStyle = K; x.fill(FLEA); x.lineWidth = 4; x.strokeStyle = '#5a1226'; x.beginPath(); x.moveTo(15, -48); x.quadraticCurveTo(22, -30, 8, -8); x.stroke();
+    x.strokeStyle = 'rgba(255,106,85,.75)'; x.beginPath(); x.moveTo(4, -62); x.quadraticCurveTo(14, -58, 16, -50); x.stroke();
+    eye(x, -15, -59, 8.5);
+  },
+  (x, t, ph) => { // tick: a big shiny dark red sac, a tiny head, short legs; the belly wobbles
+    const w = Math.sin(t * 5 + ph) * 0.045;
+    x.strokeStyle = K; x.lineWidth = 11; x.lineCap = 'round'; x.beginPath();
+    for (let i = 0; i < 4; i++) { const a = -46 + i * 30, q = Math.sin(t * 7 + i * 1.9 + ph) * 3, o = i < 2 ? -10 : 10; x.moveTo(a, -16); x.lineTo(a + o * 0.6, -9); x.lineTo(a + o + q, -2); }
+    x.stroke(); x.lineWidth = 4; x.beginPath(); x.moveTo(-78, -18); x.lineTo(-90, -11); x.stroke(); x.fillStyle = K; x.fill(TICK_HEAD);
+    x.translate(8, -8); x.scale(1 + w, 1 - w); x.translate(-8, 8);
+    x.fillStyle = tickG; x.fill(TICK); x.lineWidth = 4; x.strokeStyle = '#12030a'; x.stroke(TICK);
+    x.strokeStyle = 'rgba(255,170,150,.8)'; x.lineWidth = 6; x.beginPath(); x.ellipse(8, -54, 66, 37, 0, 3.7, 4.55); x.stroke();
+    x.fillStyle = 'rgba(255,226,214,.9)'; x.beginPath(); x.ellipse(-40, -80, 7, 4, -0.6, 0, TAU); x.fill();
+    eye(x, -73, -24, 6);
+  },
+];
+function drawBug(x, k, bx, y, dir, t, sx, sy, rot, ph, c) { // y: feet; c: flea clock
+  x.save(); x.translate(bx, -y + 1.4); if (rot) x.rotate(rot); x.scale(0.38 * (dir > 0 ? -1 : 1) * sx, 0.38 * sy);
+  BUGS[k](x, t, ph, c); x.restore();
 }
 
 // ---------------------------------------------------------------- drawing
 let W = 390, needRender = true;
+const LN = (r => Array.from({ length: 14 }, () => [r(), 0.8 + r() * 0.9, r()]))(rng(7)); // the speed lines: height, speed, place
 const PX0 = new Float32Array(12), PX1 = new Float32Array(12), PT = new Float32Array(12);
 function render(alpha, dt) {
   const { dpr, H } = V; W = V.W;
   const ix = li(prev[2], S[2], alpha), iy = li(prev[3], S[3], alpha), status = S[1], dY = iy + li(yoP, yo, alpha); // dY: where he is drawn (a low ledge is climbed, not jumped)
-  V.vw += (clamp(360 + (S[6] - 180) * 60 / 160, 360, 420) - V.vw) * (1 - Math.exp(-dt * 0.6));
+  V.vw += (clamp(360 + (S[6] - 180) * 135 / 240, 360, 495) - V.vw) * (1 - Math.exp(-dt * 0.6));
   const sc = V.scale = Math.min(W / V.vw, H / 400), ps = sc / 3;
   V.camY += (clamp(dY * 0.5, 0, 90) - V.camY) * (1 - Math.exp(-dt * 3));
   const camY = V.camY, px = V.px, baseY = V.baseY;
@@ -523,6 +568,14 @@ function render(alpha, dt) {
   tileAt(layers[0]); tileAt(layers[1]); tileAt(layers[2]); tileAt(layers[3]);
   const dr = RM ? 0 : 1;
   tileAt(layers.motes[0], dr * 1); tileAt(layers.motes[1], dr * 2.6);
+  if (!RM && S[6] > 250) { // thin faint speed lines, more with speed
+    const a = clamp((S[6] - 250) / 150, 0, 1), len = 40 + 70 * a, span = W + 2 * len; g.strokeStyle = '#ffd9c9'; g.lineWidth = 1.2; g.lineCap = 'round';
+    for (let j = 0; j < LN.length; j++) {
+      const n = clamp(a * LN.length - j, 0, 1); if (!n) break; const q = LN[j], x0 = W + len - ((ix * q[1] * sc + q[2] * span) % span), y = baseY * (0.3 + 0.62 * q[0]);
+      g.globalAlpha = 0.17 * n; g.beginPath(); g.moveTo(x0, y); g.lineTo(x0 + len, y); g.stroke();
+    }
+    g.globalAlpha = 1;
+  }
   // the level, in world units (x right, y drawn as -y)
   g.setTransform(dpr * sc, 0, 0, dpr * sc, dpr * (px - ix * sc + shx), dpr * (baseY + camY * sc + shy));
   const vl = ix - (px + 60) / sc, vr = ix + (W - px + 60) / sc, vb = (H - baseY) / sc - camY + 10;
@@ -548,7 +601,7 @@ function render(alpha, dt) {
     if (x0 > vl - 20) g.arcTo(a, 3, a + 11, 3, 11);
     g.arcTo(x1, 3, x1, 14, 11); g.lineTo(x1, vb + top); g.fill();
     g.fillStyle = bleedG; g.fillRect(a, 12, x1 - a, 34);
-    g.fillStyle = edgeLG; g.fillRect(x1 - 2.2, 11, 2.2, 290); if (x0 > vl - 20) g.fillRect(x0, 11, 2.2, 290); // a faint light on the inner edges
+    g.fillStyle = edgeLG; g.fillRect(x1 - 2.2, 11, 2.2, vb + top); if (x0 > vl - 20) g.fillRect(x0, 11, 2.2, vb + top); // a faint light on the inner edges
     g.translate(0, top);
     if (x1 - x0 > 900) drawStartCap(x0, x1, top, vl, vr);
     else {
@@ -580,9 +633,11 @@ function render(alpha, dt) {
   for (let i = 0; i < 12; i++) {
     const p = 32 + 8 * i; if (S[p + 3] !== 1) continue;
     const bx = li(prev[p + 4], S[p + 4], alpha); if (bx < vl - 30 || bx > vr + 30) continue;
-    drawBug(g, bx, S[p + 2], S[p + 5], anim, 1, 1, 0, i * 1.3);
+    const k = S[272 + i], by = li(prev[284 + i], S[284 + i], alpha), c = (S[296 + i] + alpha * STEP) % 1.2;
+    if (k === 1 || (k === 2 && by > 1)) { const f = 1 - by / 140; g.globalAlpha = 0.8 * f; g.drawImage(spr.shadow.c, bx - 24 * f, -S[p + 2] - 0.5 - 6.4 * f, 48 * f, 12.8 * f); g.globalAlpha = 1; } // the shadow tells the height
+    drawBug(g, k, bx, S[p + 2] + by, S[p + 5], anim, 1, 1, 0, i * 1.3, c);
   }
-  for (const b of BF) if (b.on) { const q = b.t < 0.14 ? b.t / 0.14 : 1; drawBug(g, b.x, b.y, b.dir, anim, 1 + 0.3 * q, 1 - 0.76 * q, b.rot, 0); }
+  for (const b of BF) if (b.on) { const q = b.t < 0.14 ? b.t / 0.14 : 1; drawBug(g, b.k, b.x, b.y, b.dir, anim, 1 + 0.3 * q, 1 - 0.76 * q, b.rot, 0, b.c); }
   drawFx(g, false);
   // the mascot
   if (status !== 2) {
@@ -615,7 +670,7 @@ const isHeld = () => ptrs.size + keys.size > 0;
 
 function resetFx() {
   np = 0; tc = 0; th = 0; GR.length = 0; WALL.on = WALL.has = false; hatObj.on = false; for (const b of BF) b.on = false; tLen = 20; yo = yoP = 0; MLIM = 99; kind = false;
-  Object.assign(mas, { sq: 0, sqv: 0, hx: 0, hy: 0, hvx: 0, hvy: 0, happy: 0, aN: 0.3, aF: -0.3, lean: 0.06, wl: 0, lf: 0 }); shake = 0; V.camY = 0; V.vw = 360; streak = 0;
+  Object.assign(mas, { sq: 0, sqv: 0, hx: 0, hy: 0, hvx: 0, hvy: 0, happy: 0, aN: 0.3, aF: -0.3, lean: 0.06, wl: 0, lf: 0 }); shake = 0; V.camY = 0; V.vw = 360; streak = 0; khAt = lvl = 0; seen.fill(1e9); el.fast.getAnimations?.().forEach(a => a.cancel());
 }
 let h2on = false, hintOn = true, hintY = 0, hintSet = -9, lastUnder = 0;
 function setHint(t) { h2on = t === HOLD; hintOn = !!t; if (t) hintY = 0; if (t) el.hintText.textContent = t; el.hint.classList.toggle('off', !t); }
@@ -629,7 +684,7 @@ function start(seed, wait) {
 }
 const newSeed = () => { try { return crypto.getRandomValues(new Uint32Array(1))[0]; } catch { return (Math.random() * 4294967296) >>> 0; } };
 function die() {
-  phase = 'dead'; deadAt = performance.now(); document.body.classList.add('dead'); setHint('');
+  el.fast.getAnimations?.().forEach(a => a.cancel()); phase = 'dead'; deadAt = performance.now(); document.body.classList.add('dead'); setHint('');
   const sc = Math.floor(S[9]), isNew = sc > best && sc > 0;
   const prevBest = best; if (sc > best) { best = sc; store.set('drip.best', String(best)); }
   endTimer = setTimeout(() => {
@@ -645,6 +700,11 @@ function die() {
   spawn(D_RING, x, y, 0, 0, 0.5, 52, 3); spawn(D_RING, x, y, 0, 0, 0.34, 30, 4); spawn(D_FLASH, x, y, 0, 0, 0.32, 48);
   if (HAT) Object.assign(hatObj, { on: true, x: x + 2, y: S[3] + 56, vx: rnd(10, 40), vy: 150, rot: 0.3, vr: 0, t: 0, rest: false });
   shake = RM ? 0 : 6; sfx.burst();
+}
+const pulse = () => el.score.animate?.([{ transform: 'scale(1)' }, { transform: 'scale(1.16)' }, { transform: 'scale(1)' }], { duration: 240, easing: 'ease-out' });
+function plusText(x, y, k) { // k 0..3: "+5" .. "+20"
+  if (!spr.plus[k] && document.fonts?.check?.('800 16px Geist')) spr.plus[k] = plusSprite(spr.capD * 1.15, 5 * (k + 1));
+  spawn(D_TEXT, x, y, 0, RM ? 0 : 42, 0.55, 1, k, 0);
 }
 function onEvents(ev) {
   const x = S[2], y = S[3];
@@ -665,23 +725,39 @@ function onEvents(ev) {
     const ix = S[q], iy = S[q + 1], now = performance.now();
     streak = now - streakAt < 1500 ? streak + 1 : 0; streakAt = now; sfx.collect(streak);
     spawn(D_RING, ix, iy, 0, 0, 0.42, 26, 4); spawn(D_FLASH, ix, iy, 0, 0, 0.26, 22);
-    if (!spr.plus && document.fonts?.check?.('800 16px Geist')) spr.plus = plusSprite(spr.capD * 1.15);
-    spawn(D_TEXT, ix, Math.max(iy + 14, S[3] + 66), 0, RM ? 0 : 42, 0.55, 1, 0, 0); // rises from the item, clear of his face
+    plusText(ix, Math.max(iy + 14, S[3] + 66), 0); // rises from the item, clear of his face
     for (let i = 0, n = few(4); i < n; i++) { const a = Math.random() * TAU; spawn(D_SPARK, ix + Math.cos(a) * 12, iy + Math.sin(a) * 12, Math.cos(a) * 110, Math.sin(a) * 110, rnd(0.3, 0.44), rnd(3, 4.6), 4); }
-    el.score.animate?.([{ transform: 'scale(1)' }, { transform: 'scale(1.16)' }, { transform: 'scale(1)' }], { duration: 240, easing: 'ease-out' });
+    pulse();
   }
   if (ev & 8) for (let i = 0; i < 12; i++) {
     const p = 32 + 8 * i; if (prev[p + 3] !== 1 || S[p + 3] !== 2) continue;
-    const bx = S[p + 4], top = S[p + 2]; tc = 0; tLen = Math.min(tLen, 24); mas.happy = 0.45; // the bounce cuts the ribbon, so it cannot fold into a V
-    sfx.pop(); shake = Math.max(shake, RM ? 0 : 1.2);
-    const b = BF.find(q => !q.on) || BF[0]; Object.assign(b, { on: true, x: bx, y: top, vx: S[p + 5] * 40 + rnd(-30, 30), vy: 140, rot: 0, vr: S[p + 5] * rnd(2, 5), t: 0, dir: S[p + 5] });
-    spawn(D_RING, bx, top + 10, 0, 0, 0.35, 30, 3);
-    for (let k = 0, n = few(8); k < n; k++) { const a = rnd(0.2, PI - 0.2), sp = rnd(90, 300); spawn(D_BIT, bx, top + 8, Math.cos(a) * sp, Math.sin(a) * sp, rnd(0.55, 0.9), rnd(1.4, 2.8), 2, 1100, 1, rnd(-12, 12)); }
-    for (let k = 0, n = few(7); k < n; k++) { const a = rnd(0.2, PI - 0.2), sp = rnd(90, 280); spawn(D_DROP, bx, top + 8, Math.cos(a) * sp, Math.sin(a) * sp, rnd(0.5, 0.8), rnd(1.8, 3.6), 0, 1100, 1); }
+    const bx = S[p + 4], top = S[p + 2], k = S[272 + i], by = top + S[284 + i], cy = by + BH[k] * 0.35, big = k === 3 ? 3 : 1; tc = 0; tLen = Math.min(tLen, 24); mas.happy = 0.45; // the bounce cuts the ribbon, so it cannot fold into a V
+    sfx.pop(k); shake = Math.max(shake, RM ? 0 : big > 1 ? 3 : 1.2);
+    const b = BF.find(q => !q.on) || BF[0]; Object.assign(b, { on: true, x: bx, y: by, vx: S[p + 5] * 40 + rnd(-30, 30), vy: 140, rot: 0, vr: S[p + 5] * rnd(2, 5), t: 0, dir: S[p + 5], k, c: S[296 + i] % 1.2 });
+    spawn(D_RING, bx, cy + 2, 0, 0, 0.35, 30 * big ** 0.5, 3); if (big > 1) spawn(D_RING, bx, cy + 2, 0, 0, 0.25, 22, 4);
+    for (let n = few(8 * big), j = 0; j < n; j++) { const a = rnd(0.2, PI - 0.2), sp = rnd(90, 300); spawn(D_BIT, bx, cy, Math.cos(a) * sp, Math.sin(a) * sp, rnd(0.55, 0.9), rnd(1.4, 2.8), 2, 1100, 1, rnd(-12, 12)); }
+    for (let n = few(7 * big), j = 0; j < n; j++) { const a = rnd(0.2, PI - 0.2), sp = rnd(90, 280 + 60 * big); spawn(D_DROP, bx, cy, Math.cos(a) * sp, Math.sin(a) * sp, rnd(0.5, 0.8 + 0.1 * big), rnd(1.8, 3.6 + big * 0.3), 0, 1100, 1); }
+    if (big > 1) for (let j = 0; j < few(4); j++) spawn(D_STAIN, bx + rnd(-30, 30), top, 0, 0, rnd(0.7, 1.1), rnd(2, 3.4), 0);
+    plusText(bx, Math.max(by + BH[k] + 14, S[3] + 66), k); pulse();
   }
   if (ev & 16) die();
 }
 const LIFT_KEEP = Math.exp(-STEP / 0.03); // the lift is gone after about 90 ms
+const KH = ['', 'mosquito: stay low', 'flea: jump high', 'tick: land on it'], told = [1, 0, 0, 0], seen = new Float64Array(12), fc = new Float32Array(12); let khAt = 0, lvl = 0, wAt = 0, hAt = 0; // wAt, hAt: the whine and the hop wait before they play again; told: kinds announced in this visit; seen: pillar (x0) of the bug last in view; fc: flea clocks; khAt: when the kind hint went up; lvl: "faster!" shown this run
+function watch(ix) { // bugs coming into view: kind hint (once per kind), mosquito whine, flea hop
+  const vl = ix - V.px / V.scale - 30, vr = ix + (W - V.px) / V.scale + 20, now = performance.now();
+  for (let i = 0; i < 12; i++) {
+    const p = 32 + 8 * i, k = S[272 + i], c = S[296 + i] % 1.2; if (S[p + 3] !== 1 || S[p + 4] > vr || S[p + 4] < vl) continue;
+    if (seen[i] !== S[p]) { seen[i] = S[p]; fc[i] = c; if (k === 1 && now > wAt) { wAt = now + 1200; sfx.whine(); } }
+    if (k === 2 && fc[i] < 0.4 && c >= 0.4 && now > hAt) { hAt = now + 250; sfx.hop(); } fc[i] = c;
+    if (told[k] === 0 && !h2on && !khAt) { told[k] = 1; khAt = now; setHint(KH[k]); }
+  }
+  if (khAt && now > khAt + 2500) { khAt = 0; setHint(''); }
+}
+function pace() { // every 40 above the start speed: "faster!"
+  const L = Math.floor((S[6] - 180) / 40); if (L <= lvl || S[1] !== 1) return; lvl = L; sfx.fast();
+  el.fast.animate?.(RM ? [{ opacity: 0 }, { opacity: 1, offset: 0.15 }, { opacity: 0 }] : [{ opacity: 0, transform: 'scale(.9)' }, { opacity: 1, transform: 'scale(1)', offset: 0.18 }, { opacity: 0, transform: 'scale(1.2)' }], { duration: 1000, easing: 'ease-out' });
+}
 const HOLD = 'hold to jump higher', h2 = { shown: false, at: 0, held: 0, learned: false }; // learned: he has held a jump (kept in memory only)
 function runSteps(dt) {
   acc += Math.min(dt, 0.1);
@@ -691,7 +767,7 @@ function runSteps(dt) {
     wasm.step(h);
     yo *= LIFT_KEEP; const dy = S[3] - prev[3]; if (S[5] === 1 && S[1] === 1 && dy > 1) yo = Math.max(-STEP_UP - 8, yo - dy); // the rules lift him onto a low ledge in one step: draw him climbing it
     if (S[1] === 1 && phase === 'wait') { phase = 'run'; document.body.classList.remove('wait'); setHint(''); }
-    if (phase === 'run' && (S[10] & 1) && !h2.shown && !h2.learned && best < 150) { h2.shown = true; h2.at = performance.now(); setHint(HOLD); } // after the first jump: the second hint
+    if (phase === 'run' && (S[10] & 1) && !h2.shown && !h2.learned && best < 150 && !khAt) { h2.shown = true; h2.at = performance.now(); setHint(HOLD); } // after the first jump: the second hint
     trailPush(S[2], S[3] + yo);
     onEvents(S[10]);
     acc -= STEP;
@@ -709,6 +785,7 @@ function frame(now) {
   const ix = li(prev[2], S[2], alpha), iy = li(prev[3], S[3], alpha);
   mas.lf = clamp(-li(yoP, yo, alpha) / 9, 0, 1);
   if (h2on) { const n = performance.now(); if (isHeld() && n - h2.held >= 200) { h2.learned = true; setHint(''); } else if (n - h2.at > 6000) setHint(''); } // he has held a jump: he knows now
+  if (phase === 'run') { watch(ix); pace(); } else if (khAt) khAt = 0;
   updateMascot(dt, S); updateFx(dt, ix, iy); updateBugFall(dt);
   if (shake > 0) shake *= Math.exp(-dt * 11);
   if (phase !== 'dead' && S[5] === 1 && S[1] !== 2 && Math.abs(S[2] - lastRunX) > (RM ? 40 : 13)) { // splashes and dots left on the cap
@@ -812,9 +889,10 @@ async function boot() {
     const q = new URLSearchParams(location.search).get('seed'); curSeed = q !== null && q !== '' && !isNaN(+q) ? +q >>> 0 : newSeed();
     start(curSeed, 1);
   } catch (e) { $('fail').style.display = 'flex'; document.querySelectorAll('#hud,#hint,#mute,#end,canvas').forEach(n => (n.style.display = 'none')); return; }
-  window.drip = { S: () => wasm.S(), get seed() { return curSeed; }, restart: (seed, wait) => { start(seed, wait ? 1 : 0); } };
+  window.drip = { S: () => wasm.S(), view: () => V, get seed() { return curSeed; }, restart: (seed, wait) => { start(seed, wait ? 1 : 0); } };
   bindInput(); showMute();
   let rz = 0; const resize = () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { const r = cv.parentNode.getBoundingClientRect(); if (r.width !== V.W || r.height !== V.H || Math.min(devicePixelRatio || 1, 2) !== V.dpr) layout(); }); };
+  cv.addEventListener('contextrestored', layout); // the browser lost its graphics memory (a phone short of memory): paint sky, hills and sprites again
   new ResizeObserver(resize).observe(cv.parentNode); window.addEventListener('resize', resize); window.addEventListener('orientationchange', resize);
   document.fonts?.load?.('800 40px Geist'); document.fonts?.load?.('500 16px Geist');
   hatG = g.createLinearGradient(-12, 0, 12, -14); hatG.addColorStop(0, '#d8162f'); hatG.addColorStop(1, '#8a0420');
