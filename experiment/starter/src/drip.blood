@@ -1,0 +1,14 @@
+namespace drip
+
+// The page passes a block of 320 f64 numbers, which arrives here as `state`.
+// This stub only shows how the two exports look. Replace the bodies.
+
+@export("drip_init")
+pub fn drip_init(mut state: [f64], seed: u32, wait: u32) {
+    state[1] = 1.0
+}
+
+@export("drip_step")
+pub fn drip_step(mut state: [f64], held: u32) {
+    state[0] = state[0] + 1.0 / 120.0
+}

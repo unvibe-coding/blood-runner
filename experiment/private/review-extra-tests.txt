@@ -1,0 +1,45 @@
+// ===== proposed additions =====
+const hop = x => { const S = x.S, B = pillars(S), t = B.find(p => p.x1 > S[2] + 1); S[7] += t.x1 - S[2]; S[2] = t.x1; S[3] = t.top; S[4] = 0; S[5] = 1; S[1] = 1; for (const p of B) if (p.bug === 1) S[35 + 8 * p.i] = 0; x.step(0); };
+test('X1 a copied state continues the same, also when pillars are replaced and on the first press', (g, make) => {
+  g.init(5, 0); run(g, 100); const A = g.S.slice(); const h = make(); h.init(99, 1); run(h, 77, 1); h.S.set(A);
+  const same = m => { for (let i = 0; i < 320; i++) ok(Object.is(g.S[i], h.S[i]), `${m}: slot ${i} differs`); };
+  g.step(1); h.step(1); same('first step'); for (let n = 0; n < 40; n++) { hop(g); hop(h); } same('after 40 new pillars');
+});
+test('X2 a press in the very first step counts', g => {
+  g.init(3, 1); g.step(1); ok(g.S[1] === 1 && g.S[10] === EV.jump, `waiting: status ${g.S[1]}, events ${g.S[10]}`);
+  g.init(3, 0); g.step(1); ok(g.S[10] === EV.jump, `running: events ${g.S[10]}`);
+});
+test('X3 after a bounce the next short press is a short jump', g => {
+  onBug(g); let n = 0; while (!g.S[5] && n++ < 400) g.step(0); ok(g.S[5] === 1, 'never landed'); near(jump(g, 6).height, 61, 5, 'short press after a bounce');
+});
+test('X4 the coyote time gives one jump, not two', g => {
+  scene(g, [{ x0: -300, x1: 100 }]); let n = 0; while (g.S[5] && n++ < 400) g.step(0); run(g, 2, 0); let jumps = 0; for (const h of [1, 0, 0, 1, 1, 0, 0, 0]) { g.step(h); if (g.S[10] & EV.jump) jumps++; } ok(jumps === 1, `${jumps} jumps`);
+});
+test('X5 coyote time: 8 steps after the edge yes, 14 no', g => {
+  for (const [wait, want] of [[8, true], [14, false]]) { scene(g, [{ x0: -300, x1: 100 }]); let n = 0; while (g.S[5] && n++ < 400) g.step(0); run(g, wait, 0); const ev = run(g, 1, 1); ok(!!(ev & EV.jump) === want, `${wait} steps after the edge: jumped ${!!(ev & EV.jump)}`); }
+});
+const still = (x, y, o = {}) => scene(g0, [{ x0: -300, x1: 5000, bug: x, min: x, max: x }], o);
+let g0;
+test('X6 bugs: from the side 26 kills; falling at 30 pops; 12 above the bug is the limit; 26 high is the top', g => {
+  scene(g, [{ x0: -300, x1: 5000, bug: 150, min: 149.5, max: 150.5 }]); run(g, 200); near(g.S[2], 124.8, 2.4, 'x where the bug killed'); ok(g.S[11] === 2, 'cause');
+  scene(g, [{ x0: -300, x1: 5000, bug: 40, min: 39.5, max: 40.5 }], { x: -23, y: 60, air: true }); let ev = 0; for (let i = 0; i < 40 && !(ev & (EV.pop | EV.die)); i++) { g.step(0); ev |= g.S[10]; } ok(ev & EV.pop, `falling 30 beside a bug should pop it, events ${ev}`);
+  for (const [y, pops] of [[20, true], [8, false]]) { scene(g, [{ x0: -300, x1: 5000, bug: 40, min: 39.5, max: 40.5 }], { x: 40, y, air: true }); g.S[4] = -100; g.step(0); ok(!!(g.S[10] & EV.pop) === pops && (g.S[1] === 2) === !pops, `falling at ${y}: events ${g.S[10]}, status ${g.S[1]}`); }
+  for (const [y, dies] of [[24, true], [27.5, false]]) { scene(g, [{ x0: -300, x1: 5000, bug: 100, min: 99.5, max: 100.5 }], { x: 100, y, air: true }); g.S[4] = 60; g.step(0); ok((g.S[1] === 2) === dies, `rising at ${y}: status ${g.S[1]}`); }
+});
+test('X7 item reach: 28 sideways, 14 below the feet, 14 above the head', g => {
+  scene(g, FLAT); g.S.set([60, 22, 1], 128); let x = null; for (let i = 0; i < 60 && x === null; i++) { g.step(0); if (g.S[10] & EV.collect) x = g.S[2]; } ok(x !== null && Math.abs(x - 32.8) < 1.7, `collected at x ${x}`);
+  scene(g, FLAT); g.S.set([60, -12, 1, 60, -16, 1, 60, 57, 1, 60, 59, 1], 128); run(g, 60); const k = [0, 1, 2, 3].map(j => g.S[130 + 3 * j]); ok(k.join() === '2,1,2,1', `item kinds ${k}`);
+});
+test('X8 two items in one step give event 4 once', g => { scene(g, FLAT); g.S.set([60, 22, 1, 60, 25, 1], 128); const ev = []; for (let i = 0; i < 60; i++) { g.step(0); if (g.S[10]) ev.push(g.S[10]); } ok(g.S[8] === 2 && ev.join() === '4', `drops ${g.S[8]}, events ${ev}`); });
+test('X9 old pillars stay until 400 behind', g => {
+  scene(g, [{ x0: -300, x1: 100 }, { x0: 2000, x1: 3000 }], { x: 480, y: 0, air: true }); g.step(0); ok(pillars(g.S)[0].x1 === 100, 'replaced too early');
+  scene(g, [{ x0: -300, x1: 100 }, { x0: 2000, x1: 3000 }], { x: 505, y: 0, air: true }); g.step(0); ok(pillars(g.S).every(p => p.x1 !== 100), 'not replaced');
+});
+test('X10 heights vary: up, down, and away from the floor', g => {
+  let n = 0, up = 0, down = 0; for (let s = 0; s < 400; s++) { g.init(s, 0); const P = pillars(g.S); for (let i = 1; i < 12; i++) { n++; if (P[i].top > P[i - 1].top + 0.5) up++; if (P[i].top < P[i - 1].top - 0.5) down++; } }
+  ok(up / n > 0.25 && up / n < 0.7 && down / n > 0.15 && down / n < 0.45, `up ${(up / n).toFixed(2)}, down ${(down / n).toFixed(2)}`);
+});
+test('X11 the level made for wait = 1 follows the same rules (and the first pillar ends at 700)', g => {
+  const st = { n: 0, f: 0, up: 0, bug: 0, want: 0, arc: 0 };
+  for (let s = 0; s < 100; s++) { g.init(s, 1); const P = pillars(g.S); ok(P[1].x0 > P[0].x1 && !P[1].bug && !P[2].bug, 'bad start'); for (let i = 1; i < 12; i++) checkPillar(P[i - 1], P[i], P[i - 1].x1, itemsOf(g.S, P[i].i), st); }
+});
