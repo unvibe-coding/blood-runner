@@ -1,0 +1,43 @@
+[check] rejected convention_mismatch: `drip.make_pillar` takes argument 1 by `mut`, but this argument is `view`; the callee writes it: write `mut` at the call (drip.drip_init) at src/drip.blood:196:21 (expr 119)
+   --> src/drip.blood:196:21
+    |
+196 |         make_pillar(state, i, state[a + 1], state[a + 2], state[a + 1], i <= 2)
+  hint: write `mut <arg>` at the call site (never `<arg>: mut`); if `<arg>` is a parameter of this function, mark it `mut p: T` in the signature too
+[check] rejected type_mismatch: found `?0`; this expression's type is still open — annotate the binding or the argument (drip.drip_step) at src/drip.blood:210:9 (expr 32)
+   --> src/drip.blood:210:9
+    |
+210 |         hd = 1.0
+[check] rejected type_mismatch: found `?3`; this expression's type is still open — annotate the binding or the argument (drip.drip_step) at src/drip.blood:393:25 (expr 994)
+   --> src/drip.blood:393:25
+    |
+393 |                         cause = 2.0
+[check] rejected type_mismatch: found `?3`; this expression's type is still open — annotate the binding or the argument (drip.drip_step) at src/drip.blood:418:9 (expr 1113)
+   --> src/drip.blood:418:9
+    |
+418 |         cause = 1.0
+[check] rejected untyped_literal: the literal has no type from its slot: annotate the binding, field, or parameter with a type that fits every operand (drip.drip_step) at src/drip.blood:423:19 (expr 1125)
+   --> src/drip.blood:423:19
+    |
+423 |         ev = ev + 1.0
+[check] rejected untyped_literal: the literal has no type from its slot: annotate the binding, field, or parameter with a type that fits every operand (drip.drip_step) at src/drip.blood:426:19 (expr 1133)
+   --> src/drip.blood:426:19
+    |
+426 |         ev = ev + 2.0
+[check] rejected untyped_literal: the literal has no type from its slot: annotate the binding, field, or parameter with a type that fits every operand (drip.drip_step) at src/drip.blood:429:19 (expr 1141)
+   --> src/drip.blood:429:19
+    |
+429 |         ev = ev + 4.0
+[check] rejected untyped_literal: the literal has no type from its slot: annotate the binding, field, or parameter with a type that fits every operand (drip.drip_step) at src/drip.blood:432:19 (expr 1149)
+   --> src/drip.blood:432:19
+    |
+432 |         ev = ev + 8.0
+[check] rejected untyped_literal: the literal has no type from its slot: annotate the binding, field, or parameter with a type that fits every operand (drip.drip_step) at src/drip.blood:435:19 (expr 1158)
+   --> src/drip.blood:435:19
+    |
+435 |         ev = ev + 16.0
+[check] rejected convention_mismatch: `drip.refresh` takes argument 1 by `mut`, but this argument is `view`; the callee writes it: write `mut` at the call (drip.drip_step) at src/drip.blood:442:17 (expr 1195)
+   --> src/drip.blood:442:17
+    |
+442 |         refresh(state)
+  hint: write `mut <arg>` at the call site (never `<arg>: mut`); if `<arg>` is a parameter of this function, mark it `mut p: T` in the signature too
+error: 2 definition(s) refused

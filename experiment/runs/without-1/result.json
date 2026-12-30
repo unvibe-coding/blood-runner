@@ -1,0 +1,24 @@
+{
+ "name": "without-1",
+ "setup": "without",
+ "result": "48 of 48 checks passed",
+ "builds": 5,
+ "failed_builds": 4,
+ "test_runs": 1,
+ "guide_calls": [],
+ "minutes_to_pass": 3.7,
+ "minutes_last_action": 3.7,
+ "tokens": {
+  "input_tokens": 22,
+  "output_tokens": 33464,
+  "cache_creation_input_tokens": 95464,
+  "cache_read_input_tokens": 924107
+ },
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "tool_calls": 10,
+ "code_lines": 414,
+ "wasm_bytes": 12593,
+ "suspicious": []
+}

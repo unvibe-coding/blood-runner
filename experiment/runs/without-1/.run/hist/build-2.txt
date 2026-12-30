@@ -1,0 +1,4 @@
+[load] rejected old_syntax: `let mut` was removed; write `let` instead (locals are mutable until borrowed) (src/drip.blood) at src/drip.blood:41:9
+  --> src/drip.blood:41:9
+   |
+41 |     let mut r: f64 = 1.0

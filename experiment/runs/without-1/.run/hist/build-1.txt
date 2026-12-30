@@ -1,0 +1,4 @@
+[load] rejected syntax_error: Blood has no `as` cast operator; use `.to_i64()` instead (src/drip.blood) at src/drip.blood:29:15
+  --> src/drip.blood:29:15
+   |
+29 |     let i = x as i64

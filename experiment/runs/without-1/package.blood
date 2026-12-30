@@ -1,0 +1,4 @@
+Package {
+    name: "drip"
+    ffi: Ffi { symbols: ["drip_init", "drip_step"] }
+}
