@@ -29,12 +29,19 @@ SIDE-TABLE
 
 ## The game
 
-GAME-SECTION
+Drip is in `game/`. `./play.sh` prints the address to open on a phone in the same Wi-Fi. The rules are the file of run "with 2" plus changes made for playing: a gentler start, a kinder ledge, higher short jumps, no gap that can be crossed without jumping. 51 checks pass on the very `.wasm` file the page loads; one of them lets a bot play 1,000 levels up to full speed, and it always finds a way through (it may take back a move, so this shows that no gap is impossible, not that the game is easy). The drawing, the sound and the buttons are JavaScript; every rule is Blood. Sizes are in `sizes.txt`.
+
+A separate agent played it cold and found the first deaths unfair, so ledges, short jumps, hints, gaps and the end screen were changed. Two independent reviews then found, among other things, that my kinder ledge let you cross half of the first gaps without jumping, and that my first repair made stepping down deadly. Both are fixed and have a check now.
+
+`gameplay.mp4` is a planned run on the real page, filmed picture by picture (4% slower than real time), with the game's own sounds.
 
 ## Not finished, or not known
 
-OPEN-SECTION
+- **Not tried on a real phone.** Everything ran in the engines of Safari (WebKit) and Chrome on this Mac, at phone sizes with touch. Sound after the first tap, the notch and Instagram's built-in browser need one real look. The sounds were measured, not heard.
+- **The mascot is not ours.** The player is Blood's mascot, redrawn. Blood's code is under the MIT licence, but I found the mascot only in the launch video and no terms for it. Ask its makers, or credit them, before posting.
+- **The Santa hat will look old in January.** `HAT = false` at the top of `game/drip.js` takes it off.
+- Difficulty was set with simulated players (a first try lasts about 20 seconds), not with people.
 
 ## Where to put it
 
-HOSTING-SECTION
+**Cloudflare Pages**: drag the `game/` folder into a new project. [Plain files are free without a limit](https://developers.cloudflare.com/pages/functions/pricing/), so a reel that takes off costs nothing, and the link opens straight into the game. The price is an account and a `….pages.dev` address unless you connect your own. GitHub Pages is as simple, but on the free plan [the repository must be public and 100 GB a month is a soft limit](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) (about 1.6 million visits at 60 KB). itch.io puts its own page and one more tap before the game. Nothing is hosted or published now.
