@@ -1,5 +1,5 @@
 // Plays the real page and checks how it behaves.   node tools/check.mjs ENGINE [scenario]     (ENGINE: webkit or chromium)
-// Without a scenario all of them run, four at a time, each in its own process.
+// Without a scenario all of them run, four at a time (JOBS=2 for fewer), each in its own process.
 import { execFile } from 'node:child_process'; import { open, serve, player, root } from './browser.mjs';
 const [engine = 'webkit', only] = process.argv.slice(2); const out = process.env.SHOTS; const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ok = (c, m) => { if (!c) throw new Error(m); };
@@ -29,6 +29,14 @@ const noHold = async p => { await p.evaluate(() => localStorage.setItem('drip.be
 const hint = p => p.evaluate(() => (document.getElementById('hint').classList.contains('off') ? '' : document.getElementById('hintText').textContent));
 const gone = async (p, ms, what) => { const t = Date.now(); while (await hint(p)) { ok(Date.now() - t < ms, what); await sleep(30); } return Date.now() - t; };
 const sounds = p => p.evaluate(() => [window.__sounds.tones, window.__sounds.noises]);
+// what the page hands to the share sheet: a file is described (type, name, size, pixels), not kept. mode: files (a picture can be shared), text (it cannot), none (no canShare at all), abort (the player closes the sheet), fail (a picture cannot be shared after all)
+const shareStub = (p, mode) => p.evaluate(mode => {
+  const got = window.__shared = [], rec = async d => { const f = d.files?.[0], i = f && await createImageBitmap(f); got.push({ text: d.text, url: d.url, files: d.files?.length ?? 0, type: f?.type, name: f?.name, bytes: f?.size, w: i?.width, h: i?.height, magic: f ? new Uint8Array(await f.slice(0, 3).arrayBuffer()).join() : '' }); if (mode === 'abort') throw new DOMException('closed', 'AbortError'); if (mode === 'fail' && f) throw new Error('no pictures here'); };
+  Object.defineProperty(navigator, 'share', { value: rec, configurable: true }); Object.defineProperty(navigator, 'canShare', { value: mode === 'none' ? undefined : mode === 'text' ? () => false : d => !!d?.files?.length, configurable: true });
+}, mode);
+const shared = p => p.evaluate(() => window.__shared), ADDR = 'https://play.brixus365.com/blood-runner', says = n => `I ran ${n.toLocaleString('en-US')} in Blood Runner. Can you beat it?`;
+const tapShare = async (p, mode) => { const t = Date.now(); for (;;) { await p.locator('#share').tap(); await sleep(300); const g = await shared(p); if (g.some(e => e.files)) return g; ok(Date.now() - t < 9000, `no picture to share after 9 s (${mode})`); await sleep(500); } }; // the picture is made about a second after the end screen: tap until it is there
+const dieWith = async (p, dist) => { await p.evaluate(d => { const S = window.drip.S(); S[7] = d; S[3] = -300; }, dist); return Math.floor((await dead(p, 3000)).score); }; // a run that ends now with about this score
 const SC = {
   async 'doing nothing'(p) { await sleep(12000); const s = await st(p); ok(s.status === 0 && s.score === 0, `status ${s.status}`); ok(s.x > 1800 && s.time > 10, `only reached x ${s.x.toFixed(0)} in ${s.time.toFixed(1)} s`); },
   async 'first tap starts and jumps'(p) { await sleep(800); await fire(p, 'pointerdown'); await until(p, s => s.status === 1 && s.y > 20, 400, 'a jump'); await fire(p, 'pointerup'); },
@@ -96,12 +104,41 @@ const SC = {
   },
   async 'the picture comes back after the browser lost its graphics memory'(p) { if (engine !== 'chromium') return console.log('        only chromium can be made to lose it: not tested here'); await tap(p); await dead(p); await sleep(900); const lost = p.evaluate(() => new Promise(r => document.getElementById('c').addEventListener('contextrestored', () => r(1)))); await (await p.context().browser().newBrowserCDPSession()).send('Browser.crashGpuProcess').catch(() => {}); await lost; await sleep(700);
     const c = await p.evaluate(() => { const c = document.getElementById('c'), x = c.getContext('2d'); return [.05, .3, .55].map(y => [...x.getImageData(4, Math.round(c.height * y), 1, 1).data].slice(0, 3)); }); ok(c.every(q => q[0] > 20), `sky after the loss: ${c.join(' | ')}`); },
+  async 'share: a picture of the run, with the score and the link'(p, rq) {
+    await shareStub(p, 'files'); await tap(p); const score = await dieWith(p, 6970); await sleep(700);
+    const e = (await tapShare(p, 'files')).at(-1); ok(e.files === 1 && e.type === 'image/jpeg' && e.magic === '255,216,255', `file: ${e.files} of ${e.type}, starts ${e.magic}`); ok(e.w === 1080 && e.h === 1350, `${e.w}x${e.h} pixels`); ok(e.bytes < 400e3, `${e.bytes} bytes`);
+    ok(e.text === `${says(score)} ${ADDR}` && e.url === undefined, `text "${e.text}", url ${e.url}`); ok(e.name === `blood-runner-${score}.jpg`, e.name);
+    ok((await st(p)).status === 2, 'the tap started a new run'); ok(!rq.some(u => u.includes('preview')), 'the page loaded the preview picture');
+  },
+  async 'share without picture support: text and link, as before'(p) {
+    await tap(p); const score = await dieWith(p, 400), same = (g, what) => ok(g.length === 1 && g[0].files === 0 && g[0].text === says(score) && g[0].url === ADDR, `${what}: ${JSON.stringify(g)}`);
+    await shareStub(p, 'files'); await p.locator('#share').tap(); await sleep(200); same(await shared(p), 'the picture is not made yet'); await tapShare(p, 'files'); // (now it is)
+    for (const mode of ['text', 'none']) { await shareStub(p, mode); await p.locator('#share').tap(); await sleep(200); same(await shared(p), `this browser cannot share files (${mode})`); }
+    ok((await st(p)).status === 2, 'a tap started a new run');
+  },
+  async 'share: closing the sheet is silent, a failed picture falls back to text and link'(p) {
+    await shareStub(p, 'abort'); await tap(p); const score = await dieWith(p, 400); await sleep(700); let g = await tapShare(p, 'abort'); await sleep(300); g = await shared(p); ok(g.at(-1).files === 1, 'it shared again after the sheet was closed'); ok(await p.evaluate(() => document.getElementById('shareText').textContent) === 'share', 'the button says something after the sheet was closed');
+    await shareStub(p, 'fail'); await p.locator('#share').tap(); await sleep(300); g = await shared(p); ok(g.length === 2 && g[0].files === 1 && g[1].files === 0 && g[1].text === says(score) && g[1].url === ADDR, JSON.stringify(g)); ok((await st(p)).status === 2, 'the tap started a new run');
+  },
+  async 'a quick restart before the picture is ready: no error, and the next picture has the next score'(p) {
+    await shareStub(p, 'files'); await tap(p); await dieWith(p, 300); let score;
+    for (const [wait, dist] of [[700, 3000], [1700, 9000]]) { await sleep(wait); await tap(p, 30); await until(p, s => s.status === 1, 700, 'a new run'); await sleep(100); score = await dieWith(p, dist); } // restarts before the picture is made, and while it is made
+    await sleep(700); const g = await tapShare(p, 'files'), e = g.at(-1);
+    ok(g.every(q => !q.name || q.name === `blood-runner-${score}.jpg`), `a picture of an earlier run: ${g.map(q => q.name)}`); ok(e.name === `blood-runner-${score}.jpg` && e.text === `${says(score)} ${ADDR}`, `${e.name}, "${e.text}", not score ${score}`);
+  },
+  async 'without a share sheet: text and picture go to the clipboard'(p) {
+    await p.evaluate(() => Object.defineProperty(navigator, 'share', { value: undefined, configurable: true })); await tap(p); const score = await dieWith(p, 6970), label = () => p.evaluate(() => document.getElementById('shareText').textContent), t = Date.now(); await sleep(700);
+    for (;;) { await p.locator('#share').tap(); await sleep(400); const l = await label(); if (l === 'copied with picture') break; ok(l === 'copied' && Date.now() - t < 9000, `the button says "${l}"`); await sleep(1500); } // (before the picture is made it is the text alone)
+    if (engine !== 'chromium') return console.log('        only chromium lets a test read the clipboard: not read back here');
+    const got = await p.evaluate(async () => { const [it] = await navigator.clipboard.read(), png = await it.getType('image/png'), m = await createImageBitmap(png); return [await (await it.getType('text/plain')).text(), m.width, m.height]; });
+    ok(got[0] === `${says(score)} ${ADDR}` && got[1] === 1080 && got[2] === 1350, JSON.stringify(got)); ok((await st(p)).status === 2, 'the tap started a new run');
+  },
   async 'steady frames'(p) { await p.evaluate(player, { miss: 0 }); const r = await p.evaluate(() => new Promise(res => { const d = []; let l = performance.now(), t0 = l; const f = n => { d.push(n - l); l = n; n - t0 < 20000 ? requestAnimationFrame(f) : res(d.slice(5)); }; requestAnimationFrame(f); })); r.sort((a, b) => a - b); const late = r.filter(x => x > 25).length; console.log(`        middle ${r[r.length >> 1].toFixed(1)} ms, slowest 1% ${r[Math.floor(r.length * .99)].toFixed(1)} ms, ${late} of ${r.length} frames late`); ok(late / r.length < 0.02, `${late} of ${r.length} frames were late`); },
 };
-const ctxOf = n => (n.includes('only fades') ? { reducedMotion: 'reduce' } : {});
+const ctxOf = n => (n.includes('only fades') ? { reducedMotion: 'reduce' } : n.includes('clipboard') && engine === 'chromium' ? { permissions: ['clipboard-read', 'clipboard-write'] } : {});
 async function one(name) {
   const srv = await serve(), { b, page, errors, requests } = await open(engine, srv.url + '?seed=11', { context: ctxOf(name) });
-  try { await SC[name](page); ok(!errors.length, 'console: ' + errors.join(' | ')); ok(requests.every(u => u.startsWith(srv.url) || u.startsWith('data:') || u.startsWith('blob:')), 'outside request: ' + requests); console.log(`ok    ${name}`); }
+  try { await SC[name](page, requests); ok(!errors.length, 'console: ' + errors.join(' | ')); ok(requests.every(u => u.startsWith(srv.url) || u.startsWith('data:') || u.startsWith('blob:')), 'outside request: ' + requests); console.log(`ok    ${name}`); }
   catch (e) { console.log(`FAIL  ${name}\n        ${String(e.message).slice(0, 400)}`); process.exitCode = 1; if (out) await page.screenshot({ path: `${out}/${engine}-${name.replace(/\W+/g, '-')}.png` }).catch(() => {}); }
   finally { await b.close(); srv.close(); }
 }
@@ -109,6 +146,6 @@ if (only) await one(Object.keys(SC).find(k => k.includes(only)) ?? (console.log(
 else {
   const q = Object.keys(SC).filter(k => k !== 'steady frames'); let bad = 0, n = 0;
   const go = k => new Promise(r => execFile(process.execPath, [import.meta.filename, engine, k], { timeout: 90000 }, (e, o) => { process.stdout.write(o || `FAIL  ${k}: no answer\n`); n++; if (e) bad++; r(); }));
-  await Promise.all([0, 1, 2, 3].map(async () => { while (q.length) await go(q.shift()); })); await go('steady frames'); // alone, so the others do not disturb it
+  await Promise.all(Array.from({ length: +process.env.JOBS || 4 }, async () => { while (q.length) await go(q.shift()); })); await go('steady frames'); // alone, so the others do not disturb it
   console.log(`\n${engine}: ${n - bad} of ${n} scenarios fine`); process.exitCode = bad ? 1 : 0;
 }

@@ -230,7 +230,7 @@ function buildLayers() {
 }
 
 function freeGfx() { // everything layout() is about to build again
-  free(skyG); if (spr) { for (const k of ['drop', 'token', 'glow', 'shadow', 'flash']) free(spr[k]?.c); spr.plus.forEach(q => free(q.c)); free(spr.pieces?.strip); free(spr.pieces?.end); }
+  if (phase !== 'dead') free(snap); free(skyG); if (spr) { for (const k of ['drop', 'token', 'glow', 'shadow', 'flash']) free(spr[k]?.c); spr.plus.forEach(q => free(q.c)); free(spr.pieces?.strip); free(spr.pieces?.end); }
   if (layers) for (const L of [...layers, ...layers.motes]) free(L.c);
   if (moon) { free(moon.halo.c); free(moon.disc.c); }
   for (const k of caps) { free(k.c); k.c = null; k.gen = -1; }
@@ -677,22 +677,22 @@ function setHint(t) { h2on = t === HOLD; hintOn = !!t; if (t) hintY = 0; if (t) 
 function setScore(n) { if (n !== lastScore) { lastScore = n; el.score.textContent = fmt(n); } }
 function showBest() { el.best.textContent = best > 0 ? 'best ' + fmt(best) : ''; }
 function start(seed, wait) {
-  clearTimeout(endTimer); curSeed = seed >>> 0; wasm.init(curSeed, wait); S = wasm.S(); prev.set(S); resetFx();
+  clearTimeout(endTimer); clearTimeout(cardT); card = null; cardN++; curSeed = seed >>> 0; wasm.init(curSeed, wait); S = wasm.S(); prev.set(S); resetFx();
   phase = wait ? 'wait' : 'run'; acc = 0; pend = 0; lastRunX = S[2]; lastScore = -1; setScore(0); showBest();
   document.body.classList.remove('dead'); document.body.classList.toggle('wait', !!wait); el.end.classList.remove('on'); el.end.setAttribute('aria-hidden', 'true');
   h2.shown = false; setHint(wait ? 'tap to jump' : ''); needRender = true;
 }
 const newSeed = () => { try { return crypto.getRandomValues(new Uint32Array(1))[0]; } catch { return (Math.random() * 4294967296) >>> 0; } };
 function die() {
-  el.fast.getAnimations?.().forEach(a => a.cancel()); phase = 'dead'; deadAt = performance.now(); document.body.classList.add('dead'); setHint('');
+  try { keepMoment(); } catch { moment = null; } el.fast.getAnimations?.().forEach(a => a.cancel()); phase = 'dead'; deadAt = performance.now(); document.body.classList.add('dead'); setHint('');
   const sc = Math.floor(S[9]), isNew = sc > best && sc > 0;
-  const prevBest = best; if (sc > best) { best = sc; store.set('drip.best', String(best)); }
+  const prevBest = best; if (sc > best) { best = sc; store.set('drip.best', String(best)); } if (moment) Object.assign(moment, { sc, isNew });
   endTimer = setTimeout(() => {
     el.endScore.textContent = fmt(sc);
     const n = fmt(sc).length - (fmt(sc).match(/,/g) || []).length * 0.55;
     el.endScore.style.fontSize = Math.min(260, V.H * 0.2, V.W * 0.88 / (0.62 * Math.max(n, 3.6))) + 'px';
     el.endBest.textContent = isNew ? 'new best' : 'best ' + fmt(prevBest); el.endBest.classList.toggle('new', isNew);
-    el.shareText.textContent = 'share'; el.end.classList.add('on'); el.end.setAttribute('aria-hidden', 'false');
+    el.shareText.textContent = 'share'; el.end.classList.add('on'); el.end.setAttribute('aria-hidden', 'false'); cardT = setTimeout(() => makeCard().catch(() => {}), 1000);
   }, 350);
   const x = S[2], y = S[3] + 22;
   for (let i = 0, n = few(32); i < n; i++) { const a = Math.random() * TAU, sp = rnd(110, 520) * (i < 8 ? 0.55 : 1); spawn(D_DROP, x + rnd(-7, 7), y + rnd(-9, 9), Math.cos(a) * sp, Math.abs(Math.sin(a)) * sp * 0.8 + 110, rnd(1.7, 2.6), i < 8 ? rnd(5.5, 8.5) : rnd(2.6, 6.2), 0, 1500, 2); }
@@ -871,14 +871,64 @@ function bindInput() {
   el.share.addEventListener('click', share);
 }
 function showMute() { el.mute.setAttribute('aria-pressed', muted); el.mute.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound'); }
+// ---------------------------------------------------------------- the picture to share
+const CW = 1080, CH = 1350, DROP = new Path2D('M12 1C15 10 23 15 23 21a11 11 0 0 1-22 0C1 15 9 10 12 1Z');
+let snap = null, moment = null, card = null, cardT = 0, cardN = 0; // snap: the last frame of the run; moment: where the drop and what ended the run are on it; card: the JPEG; cardN counts the runs, so that a picture that comes late is dropped
+const addr = () => (/^(localhost|[\d.]+|\[.*\]|.*\.local)$/.test(location.hostname) ? 'play.brixus365.com/blood-runner' : (location.host + location.pathname).replace(/^www\./, '').replace(/(\/index\.html)?\/*$/, ''));
+function keepMoment() { // called while the canvas still shows the last frame: one drawImage, into a canvas that stays
+  const d = V.dpr, k = V.scale * d, X = x => (V.px + (x - S[2]) * V.scale) * d, Y = y => (V.baseY + (V.camY - y) * V.scale) * d, r = [X(S[2]) - 28 * k, Y(S[3] + 78), X(S[2]) + 30 * k, Y(S[3])]; // r: the drop with its hat, then what ended the run
+  const add = (x0, y0, x1, y1) => { r[0] = Math.min(r[0], x0); r[1] = Math.min(r[1], y0); r[2] = Math.max(r[2], x1); r[3] = Math.max(r[3], y1); };
+  if (S[11] === 2) { let near = 1e9, q = -1; for (let i = 0; i < 12; i++) { const p = 32 + 8 * i, e = S[p + 3] === 1 ? Math.abs(S[p + 4] - S[2]) : 1e9; if (e < near) { near = e; q = p; } } // the bug he ran into
+    if (q >= 0) { const i = (q - 32) / 8, h = BH[S[272 + i]], w = [26, 26, 22, 34][S[272 + i]], y = S[q + 2] + S[284 + i]; add(X(S[q + 4] - w), Y(y + h), X(S[q + 4] + w), Y(y)); } }
+  if (!snap) snap = document.createElement('canvas'); if (snap.width !== cv.width || snap.height !== cv.height) { snap.width = cv.width; snap.height = cv.height; }
+  const x = ctx2(snap); x.drawImage(cv, 0, 0); moment = x === NOCTX ? null : { r, w: snap.width, h: snap.height, k: k * 78 }; // k: the drop's height in pixels
+}
+const breathe = () => new Promise(r => setTimeout(r, 40)); // between two parts of the work, so that a frame fits in
+async function encode(bmp, type, q) { // bmp: an ImageBitmap. The picture is made in a worker, so that no frame waits for it (Safari's toBlob holds the page for 15 to 40 ms); where that is not possible, toBlob
+  let w, u;
+  try {
+    w = new Worker(u = URL.createObjectURL(new Blob(['onmessage=async e=>{try{const[b,t,q]=e.data,c=new OffscreenCanvas(b.width,b.height);c.getContext("2d").drawImage(b,0,0);postMessage(await c.convertToBlob({type:t,quality:q}))}catch{postMessage(null)}}'])));
+    const b = await new Promise((ok, no) => { w.onmessage = e => ok(e.data); w.onerror = no; w.postMessage([bmp, type, q]); }); if (b) return b;
+  } catch {} finally { w?.terminate(); if (u) URL.revokeObjectURL(u); }
+  const c = mk(bmp.width, bmp.height); ctx2(c).drawImage(bmp, 0, 0); return new Promise(r => c.toBlob(r, type, q)).finally(() => free(c));
+}
+async function makeCard() { // the JPEG, ready before the tap: iPhones only share inside the tap
+  const n = cardN, m = moment; if (!m || !snap?.width || snap.width !== m.w || snap.height !== m.h) return;
+  try { await document.fonts.load('800 100px Geist'); } catch {} const c = mk(CW, CH), x = ctx2(c); if (x === NOCTX || n !== cardN) return free(c);
+  paintScene(x, m); await breathe(); if (n !== cardN) return free(c);
+  paintText(x, m); await breathe(); if (n !== cardN) return free(c);
+  const bmp = await createImageBitmap(c); free(c); const b = await encode(bmp, 'image/jpeg', 0.88); bmp.close();
+  if (b && n === cardN) card = { file: new File([b], `blood-runner-${m.sc}.jpg`, { type: 'image/jpeg' }) };
+}
+function paintScene(x, m) { // the last frame fills the card, the drop and what ended the run between the two texts
+  const s = Math.max(CW / m.w, CH / m.h, Math.min(1.8, 250 / m.k)), [x0, y0, x1, y1] = m.r.map(v => v * s), top = m.isNew ? 680 : 620, bot = 1160, ih = m.h * s;
+  const ox = clamp((CW - x0 - x1) / 2, CW - m.w * s, 0), oy = clamp((top + bot - y0 - y1) / 2, CH - ih - 300, 300); // a wide screen has no room above or below the drop: the card then shows a little more dark sky or ground
+  x.fillStyle = '#1b0410'; x.fillRect(0, 0, CW, CH / 2); x.fillStyle = '#0c0206'; x.fillRect(0, CH / 2, CW, CH / 2); x.imageSmoothingQuality = 'medium'; x.drawImage(snap, ox, oy, m.w * s, ih);
+  for (const [e, c, d] of [[oy, '27,4,16', 1], [oy + ih, '12,2,6', -1]]) if (d > 0 ? e > 0 : e < CH) { const g = x.createLinearGradient(0, e, 0, e + d * 220); g.addColorStop(0, `rgba(${c},1)`); g.addColorStop(1, `rgba(${c},0)`); x.fillStyle = g; x.fillRect(0, d > 0 ? e : e - 220, CW, 220); } // hides the edge of the picture
+  for (const [y, d, n, stops] of [[0, 1, 720, [[0, 0.95], [0.5, 0.86], [0.84, 0.62], [1, 0]]], [CH, -1, 520, [[0, 0.95], [0.35, 0.8], [1, 0]]]]) { const g = x.createLinearGradient(0, y, 0, y + d * n); for (const [o, a] of stops) g.addColorStop(o, `rgba(30,3,14,${a})`); x.fillStyle = g; x.fillRect(0, d > 0 ? 0 : CH - n, CW, n); } // the dark red shade, for the texts
+}
+function paintText(x, m) {
+  const f = (w, s) => { x.font = `${w} ${s}px Geist, ui-sans-serif, system-ui, sans-serif`; }, fit = (t, w) => Math.min(1, w / x.measureText(t).width), shade = (c, b) => { x.shadowColor = c; x.shadowBlur = b; };
+  x.textAlign = 'center'; x.textBaseline = 'alphabetic'; x.fillStyle = '#ffd9c9'; f(600, 40); shade('rgba(20,2,9,.5)', 16);
+  const nw = x.measureText('Blood Runner').width; x.fillText('Blood Runner', CW / 2 + 20, 100); x.save(); x.translate(CW / 2 + 20 - nw / 2 - 40, 66); x.scale(1.2, 1.2); x.fillStyle = '#ee1235'; x.fill(DROP); x.restore();
+  let fs = 380; f(800, fs); const t = fmt(m.sc), ls = v => { if ('letterSpacing' in x) x.letterSpacing = v + 'px'; }; ls(-0.04 * fs); fs *= fit(t, 900); f(800, fs); ls(-0.04 * fs); shade('rgba(255,90,88,.35)', 40); x.shadowOffsetY = 4; x.fillStyle = '#fff3ea';
+  const by = 330 + fs * 0.35; x.fillText(t, CW / 2, by); x.shadowOffsetY = 0; ls(0); shade('rgba(20,2,9,.9)', 20);
+  f(600, 56); x.fillStyle = '#ffe6da'; for (let i = 0; i < 2; i++) x.fillText('can you beat it?', CW / 2, by + 124); // twice: the shadow gets darker, for a pale moon or a token behind it
+  if (m.isNew) { f(700, 46); x.fillStyle = '#ffd9b8'; const w = x.measureText('new best').width; x.fillText('new best', CW / 2, by + 196); for (const q of [-1, 1]) { x.save(); x.translate(CW / 2 + q * (w / 2 + 40) - 17, by + 196 - 38); x.scale(1.2, 1.2); x.fillStyle = '#ff8f80'; x.fill(DROP); x.restore(); } }
+  f(700, 56); x.fillStyle = '#fff3ea'; shade('rgba(20,2,9,.6)', 24); const a = addr(); f(700, 56 * fit(a, 900)); x.fillText(a, CW / 2, 1262); shade('transparent', 0);
+  f(500, 32); x.fillStyle = '#ffb9a6'; x.fillText('Made by Brixus365', CW / 2, 1316);
+}
+const png = f => createImageBitmap(f).then(b => encode(b, 'image/png').finally(() => b.close())); // the clipboard takes png
 let copiedT = 0;
 async function share() {
-  const url = location.origin + location.pathname, text = `I ran ${fmt(S[9])} in Blood Runner. Can you beat it?`;
+  const url = 'https://' + addr(), text = `I ran ${fmt(S[9])} in Blood Runner. Can you beat it?`, all = text + ' ' + url, file = card?.file;
+  if (file && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], text: all }); return; } catch (e) { if (e?.name === 'AbortError') return; } } // the link in the text: an app that keeps the caption of a picture keeps the link
   if (navigator.share) { try { await navigator.share({ text, url }); return; } catch (e) { if (e?.name === 'AbortError') return; } }
-  let ok = false;
-  try { await navigator.clipboard.writeText(text + ' ' + url); ok = true; } catch {}
-  if (!ok) { const t = document.createElement('textarea'); t.value = text + ' ' + url; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0'; document.body.appendChild(t); t.select(); t.setSelectionRange(0, 9999); try { ok = document.execCommand('copy'); } catch {} t.remove(); }
-  el.shareText.textContent = ok ? 'copied' : 'could not copy'; clearTimeout(copiedT); copiedT = setTimeout(() => (el.shareText.textContent = 'share'), 1500);
+  let ok = 0;
+  if (file && window.ClipboardItem) { try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([all], { type: 'text/plain' }), 'image/png': png(file) })]); ok = 2; } catch {} }
+  if (!ok) { try { await navigator.clipboard.writeText(all); ok = 1; } catch {} }
+  if (!ok) { const t = document.createElement('textarea'); t.value = all; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0'; document.body.appendChild(t); t.select(); t.setSelectionRange(0, 9999); try { ok = +document.execCommand('copy'); } catch {} t.remove(); }
+  el.shareText.textContent = ok > 1 ? 'copied with picture' : ok ? 'copied' : 'could not copy'; clearTimeout(copiedT); copiedT = setTimeout(() => (el.shareText.textContent = 'share'), 1500);
 }
 
 // ---------------------------------------------------------------- boot
