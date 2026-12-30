@@ -36,7 +36,7 @@ Blood ran about 75 times faster than Python, 1.2 times slower than Rust and 1.5 
 
 ## The game
 
-Blood Runner is in `game/`; `./play.sh` prints the address for a phone in the same Wi-Fi. Every rule is Blood (run "with 2", then tuned for play); drawing, sound and buttons are JavaScript. 51 checks pass on the `.wasm` file the page loads. In one, a bot plays 1,000 levels up to full speed and always finds a way (it may take moves back, so this shows no gap is impossible, not that the game is easy). 15 scenarios pass in the engines of Safari and Chrome. An agent that played it cold found the first deaths unfair; two Fable reviews then found three mistakes in the rules. All are fixed. The clip in the README is a planned run on the real page, 4% slower than real time.
+Blood Runner is in `game/`; `./play.sh` prints the address for a phone in the same Wi-Fi. Every rule is Blood (run "with 2", then tuned for play); drawing, sound and buttons are JavaScript. 51 checks pass on the `.wasm` file the page loads. In one, a bot plays 1,000 levels up to full speed and always finds a way (it may take moves back, so this shows no gap is impossible, not that the game is easy). 16 scenarios pass in the engines of Safari and Chrome. An agent that played it cold found the first deaths unfair; two Fable reviews then found three mistakes in the rules. All are fixed. The clip in the README is a planned run on the real page, 4% slower than real time.
 
 ## The Mac version
 

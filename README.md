@@ -16,9 +16,11 @@ AI agents wrote the code. This is a fan game; Blood's makers have nothing to do 
 
 ## Play
 
+**[play.brixus365.com/blood-runner](https://play.brixus365.com/blood-runner)**, on a phone or a computer.
+
 Jump with space, arrow up, a click or a tap. Hold for a higher jump. M mutes the Mac version.
 
-**Web**, nothing to build (needs Python 3):
+**Web version on your own computer**, nothing to build (needs Python 3):
 
 ```
 git clone https://github.com/unvibe-coding/blood-runner.git

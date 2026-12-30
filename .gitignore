@@ -6,3 +6,5 @@ __pycache__
 gameplay.mp4
 mac/build/
 mac/src/drip.blood
+.site/
+.wrangler/
