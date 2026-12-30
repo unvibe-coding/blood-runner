@@ -55,8 +55,8 @@ Items `4*i .. 4*i+3` belong to pillar `i`: they float over the gap that leads to
 |---|---|---|---|---|
 | DT | 1/120 | | FOOT (half width of the feet) | 14 |
 | JUMP_V | 560 | | BODY_H (height of the drop) | 44 |
-| G_HOLD | 1200 | | STEP_UP | 12 |
-| G_CUT | 3600 | | BUG_H (height of a bug) | 26 |
+| G_HOLD | 1200 | | STEP_UP | 24 |
+| G_CUT | 2600 | | BUG_H (height of a bug) | 26 |
 | G_FALL | 2200 | | BUG_SPEED | 30 |
 | MAX_FALL | 900 | | BOUNCE_V | 460 |
 | COYOTE | 0.09 s | | ITEM_R | 14 |

@@ -117,7 +117,7 @@ test('wait = 0 starts running at once', g => {
   g.init(7, 0); ok(g.S[1] === 1, `status ${g.S[1]}`); near(pillars(g.S)[0].x1, 420, 1e-6, 'end of first pillar'); run(g, 120); near(g.S[7], 180, 2, 'distance after 1 s'); near(g.S[2], g.S[7], 1e-6, 'x');
 });
 test('long press jumps about 130 high', g => { scene(g, FLAT); near(jump(g, 200).height, 130.7, 3.5, 'height'); });
-test('short press jumps about 60 high', g => { scene(g, FLAT); near(jump(g, 6).height, 61, 5, 'height'); });
+test('short press jumps about 72 high', g => { scene(g, FLAT); near(jump(g, 6).height, 72, 4, 'height'); });
 test('press length in between gives a height in between', g => {
   const hs = [2, 6, 12, 20, 30].map(n => { scene(g, FLAT); return jump(g, n).height; });
   for (let i = 1; i < hs.length; i++) ok(hs[i] > hs[i - 1] + 3, `heights ${hs.map(h => h.toFixed(1))}`);
@@ -155,9 +155,9 @@ test('after the end nothing moves', g => {
 test('hitting the side of a higher pillar: stops, slides down, ends', g => {
   scene(g, [{ x0: -300, x1: 100 }, { x0: 130, x1: 900, top: 100 }]); run(g, 80); near(g.S[2], 116, 0.01, 'x at the wall'); const d = g.S[7]; run(g, 5); near(g.S[7], d, 1e-6, 'distance must stop at the wall'); run(g, 300); ok(g.S[11] === 1, `cause ${g.S[11]}`);
 });
-test('a pillar only a little too high is forgiven', g => { // feet 10 below the edge while falling
-  scene(g, [{ x0: 10, x1: 900, top: 50 }], { x: -5, y: 40, air: true }); ok(run(g, 3) & EV.land, 'did not land'); ok(g.S[3] === 50, `y ${g.S[3]}`);
-  scene(g, [{ x0: 10, x1: 900, top: 50 }], { x: -5, y: 36, air: true }); ok(!(run(g, 5) & EV.land), 'landed from 14 below the edge'); near(g.S[2], -4, 0.01, 'x at the wall');
+test('a pillar only a little too high is forgiven', g => { // feet 22 below the edge while falling, then 26
+  scene(g, [{ x0: 10, x1: 900, top: 50 }], { x: -5, y: 28, air: true }); ok(run(g, 3) & EV.land, 'did not land'); ok(g.S[3] === 50, `y ${g.S[3]}`);
+  scene(g, [{ x0: 10, x1: 900, top: 50 }], { x: -5, y: 24, air: true }); ok(!(run(g, 5) & EV.land), 'landed from 26 below the edge'); near(g.S[2], -4, 0.01, 'x at the wall');
 });
 test('jumping up to a higher and down to a lower pillar', g => {
   scene(g, [{ x0: -300, x1: 100 }, { x0: 160, x1: 460, top: 50 }, { x0: 540, x1: 1500, top: 5 }]);
@@ -192,7 +192,7 @@ test('a press in the very first step counts', g => {
   g.init(3, 0); g.step(1); ok(g.S[10] === EV.jump, `running: events ${g.S[10]}`);
 });
 test('after a bounce the next short press is a short jump', g => {
-  onBug(g); let n = 0; while (!g.S[5] && n++ < 400) g.step(0); ok(g.S[5] === 1, 'never landed'); near(jump(g, 6).height, 61, 5, 'short press after a bounce');
+  onBug(g); let n = 0; while (!g.S[5] && n++ < 400) g.step(0); ok(g.S[5] === 1, 'never landed'); near(jump(g, 6).height, 72, 4, 'short press after a bounce');
 });
 test('the coyote time gives one jump, not two', g => {
   scene(g, [{ x0: -300, x1: 100 }]); let n = 0; while (g.S[5] && n++ < 400) g.step(0); run(g, 2, 0); let jumps = 0; for (const h of [1, 0, 0, 1, 1, 0, 0, 0]) { g.step(h); if (g.S[10] & EV.jump) jumps++; } ok(jumps === 1, `${jumps} jumps`);
