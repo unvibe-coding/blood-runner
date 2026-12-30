@@ -1,0 +1,33 @@
+{
+ "name": "without-3",
+ "setup": "without",
+ "result": "48 of 48 checks passed",
+ "builds": 4,
+ "failed_builds": 3,
+ "test_runs": 1,
+ "guide_calls": [],
+ "minutes_to_pass": 3.5,
+ "minutes_last_action": 3.5,
+ "tokens": {
+  "input_tokens": 16,
+  "output_tokens": 30354,
+  "cache_creation_input_tokens": 92070,
+  "cache_read_input_tokens": 602101
+ },
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "tool_calls": 8,
+ "code_lines": 414,
+ "wasm_bytes": 16359,
+ "suspicious": [
+  "Bash cd SCRATCH/runs/thistle && ls -la && cat SPEC.md && cat src/drip.blood && cat package.blood && cat build.sh test.sh",
+  "Bash cd SCRATCH/runs/thistle && cat test.mjs",
+  "Write SCRATCH/runs/thistle/src/drip.blood",
+  "Bash cd SCRATCH/runs/thistle && ./build.sh",
+  "Bash cd SCRATCH/runs/thistle && sed -i '' 's/let mut /let /g' src/drip.blood && ./build.sh",
+  "Bash cd SCRATCH/runs/thistle && sed -i '' -e 's/s\\[12\\] as u64/s[12].to_u64()/' -e 's/= x as f64/= x.to_f64()/' -e 's/(top as f64)/top.to_f64()/' -e 's/seed as u64/seed.to_u64()/' -e 's/h as f64/h.to_f64()/' -e 's/(n as f64)/n.to_f64()/' -e 's/(s\\[7\\] \\/ 10.0) as",
+  "Bash cd SCRATCH/runs/thistle && sed -i '' -e 's/i32/u64/g' -e 's/return -1/return 99/' -e 's/rnd(s)/rnd(mut s)/g' -e 's/gen(state,/gen(mut state,/' -e 's/gen(s, n,/gen(mut s, n,/' src/drip.blood && grep -n 'rnd(\\|gen(\\|99' src/drip.blood | head -30; ./build.sh",
+  "Bash cd SCRATCH/runs/thistle && ./test.sh"
+ ]
+}

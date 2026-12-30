@@ -1,0 +1,49 @@
+{
+ "name": "with-3",
+ "setup": "with",
+ "result": "48 of 48 checks passed",
+ "builds": 2,
+ "failed_builds": 1,
+ "test_runs": 1,
+ "guide_calls": [
+  "list",
+  "language",
+  "ffi",
+  "traps",
+  "perf",
+  "ownership",
+  "style",
+  "std",
+  "overview",
+  "overview",
+  "std",
+  "language",
+  "ownership",
+  "effects",
+  "bytes",
+  "packages",
+  "concurrency",
+  "testing",
+  "ui",
+  "perf",
+  "ffi",
+  "style",
+  "naming",
+  "traps"
+ ],
+ "minutes_to_pass": 4.6,
+ "minutes_last_action": 4.6,
+ "tokens": {
+  "input_tokens": 26,
+  "output_tokens": 37553,
+  "cache_creation_input_tokens": 124267,
+  "cache_read_input_tokens": 1284078
+ },
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "tool_calls": 17,
+ "code_lines": 335,
+ "wasm_bytes": 17002,
+ "suspicious": []
+}

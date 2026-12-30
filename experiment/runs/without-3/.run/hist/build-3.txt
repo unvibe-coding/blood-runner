@@ -1,0 +1,42 @@
+[check] rejected invalid_index_type: expected `u64`, found `i32` (drip.drip_init) at src/drip.blood:183:15 (expr 12)
+   --> src/drip.blood:183:15
+    |
+183 |         state[i] = 0.0
+[check] rejected convention_mismatch: `drip.gen` takes argument 1 by `mut`, but this argument is `view`; the callee writes it: write `mut` at the call (drip.drip_init) at src/drip.blood:211:13 (expr 147)
+   --> src/drip.blood:211:13
+    |
+211 |         gen(state, n, state[a + 1], state[a + 2], state[a + 1], n >= 3)
+  hint: write `mut <arg>` at the call site (never `<arg>: mut`); if `<arg>` is a parameter of this function, mark it `mut p: T` in the signature too
+[check] rejected invalid_index_type: expected `u64`, found `i32` (drip.drip_step) at src/drip.blood:258:19 (expr 185)
+   --> src/drip.blood:258:19
+    |
+258 |                 s[b + 1] = s[b + 1] + dx
+[check] rejected invalid_index_type: expected `u64`, found `i32` (drip.drip_step) at src/drip.blood:273:18 (expr 293)
+   --> src/drip.blood:273:18
+    |
+273 |             if s[q + 2] != 0.0 {
+[check] rejected invalid_index_type: expected `u64`, found `i32` (drip.drip_step) at src/drip.blood:283:28 (expr 342)
+   --> src/drip.blood:283:28
+    |
+283 |         if s[2] + FOOT > s[b] && s[2] - FOOT < s[b + 1] && s[3] < s[b + 2] - STEP_UP {
+[check] rejected invalid_index_type: expected `u64`, found `i32` (drip.drip_step) at src/drip.blood:317:29 (expr 519)
+   --> src/drip.blood:317:29
+    |
+317 |                 let top = s[b + 2]
+[check] rejected invalid_index_type: expected `u64`, found `i32` (drip.drip_step) at src/drip.blood:344:14 (expr 662)
+   --> src/drip.blood:344:14
+    |
+344 |         if s[b + 3] == 1.0 {
+[check] rejected invalid_index_type: expected `u64`, found `i32` (drip.drip_step) at src/drip.blood:363:14 (expr 769)
+   --> src/drip.blood:363:14
+    |
+363 |         if s[b + 3] == 1.0 {
+[check] rejected invalid_index_type: expected `u64`, found `i32` (drip.drip_step) at src/drip.blood:390:14 (expr 906)
+   --> src/drip.blood:390:14
+    |
+390 |         if s[q + 2] == 1.0 {
+[check] rejected invalid_index_type: expected `u64`, found `i32` (drip.drip_step) at src/drip.blood:419:18 (expr 1066)
+   --> src/drip.blood:419:18
+    |
+419 |             if s[b + 1] < s[2] - 400.0 {
+error: 2 definition(s) refused

@@ -1,0 +1,13 @@
+6	guide	list	-
+9	guide	language	-
+9	guide	ffi	-
+9	guide	traps	-
+127	guide	overview	-
+127	guide	style	-
+127	guide	ownership	-
+130	guide	perf	-
+130	guide	effects	-
+130	guide	testing	-
+130	guide	bytes	-
+253	build	1	0
+255	test	48 of 48 checks passed	all

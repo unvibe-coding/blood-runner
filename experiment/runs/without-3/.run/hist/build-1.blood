@@ -1,0 +1,437 @@
+namespace drip
+
+const DT: f64 = 1.0 / 120.0
+const FOOT: f64 = 14.0
+const BODY_H: f64 = 44.0
+const STEP_UP: f64 = 12.0
+const BUG_H: f64 = 26.0
+const BUG_SPEED: f64 = 30.0
+const BOUNCE_V: f64 = 460.0
+const ITEM_R: f64 = 14.0
+const DEATH_Y: f64 = -120.0
+const JUMP_V: f64 = 560.0
+const G_HOLD: f64 = 1200.0
+const G_CUT: f64 = 3600.0
+const G_FALL: f64 = 2200.0
+const MAX_FALL: f64 = 900.0
+const COYOTE: f64 = 0.09
+const BUFFER: f64 = 0.12
+
+fn fmin(a: f64, b: f64) -> f64 {
+    if a < b {
+        return a
+    }
+    return b
+}
+
+fn fabs(a: f64) -> f64 {
+    if a < 0.0 {
+        return 0.0 - a
+    }
+    return a
+}
+
+fn fsqrt(x: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0
+    }
+    let mut g: f64 = x
+    if g < 1.0 {
+        g = 1.0
+    }
+    let mut i: i32 = 0
+    while i < 30 {
+        g = 0.5 * (g + x / g)
+        i = i + 1
+    }
+    return g
+}
+
+fn speed_at(d: f64) -> f64 {
+    return fmin(340.0, 190.0 + d / 200.0)
+}
+
+fn rnd(mut s: [f64]) -> f64 {
+    let mut x: u64 = s[12] as u64
+    x = x ^ ((x << 13) & 4294967295)
+    x = x ^ (x >> 17)
+    x = x ^ ((x << 5) & 4294967295)
+    s[12] = x as f64
+    let top: u64 = x >> 8
+    return (top as f64) / 16777216.0
+}
+
+// is there a pillar with exactly this top under the feet?
+fn under_exact(s: [f64], x: f64, y: f64) -> bool {
+    let mut i: i32 = 0
+    while i < 12 {
+        let b = 32 + 8 * i
+        if s[b + 2] == y && x + FOOT > s[b] && x - FOOT < s[b + 1] {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn stand_index(s: [f64], x: f64, y: f64) -> i32 {
+    let mut i: i32 = 0
+    while i < 12 {
+        let b = 32 + 8 * i
+        if s[b + 2] == y && x + FOOT > s[b] && x - FOOT < s[b + 1] {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+// writes pillar record i (and its 4 items) after a pillar that ends at ax1 with height atop.
+fn gen(mut s: [f64], i: i32, ax1: f64, atop: f64, d: f64, bugok: bool) {
+    let k = fmin(1.0, d / 30000.0)
+    let v = speed_at(d)
+    let down = 40.0 + 50.0 * k
+    let up = 30.0 + 30.0 * k
+    let r1 = rnd(s)
+    let mut top = atop - down + r1 * (down + up)
+    if top < 0.0 {
+        top = 0.0
+    }
+    if top > 140.0 {
+        top = 140.0
+    }
+    let rise = top - atop
+    let hh = JUMP_V * JUMP_V / (2.0 * G_HOLD)
+    let air = JUMP_V / G_HOLD + fsqrt(2.0 * (hh - rise) / G_FALL)
+    let reach = v * air
+    let glo = 0.35 + 0.15 * k
+    let ghi = 0.55 + 0.20 * k
+    let r2 = rnd(s)
+    let gap = reach * (glo + r2 * (ghi - glo))
+    let x0 = ax1 + gap
+    let r3 = rnd(s)
+    let hasbug = bugok && r3 < 0.25 + 0.35 * k
+    let wlo = 1.3 - 0.4 * k
+    let whi = 2.0 - 0.6 * k
+    let r4 = rnd(s)
+    let mut w = v * (wlo + r4 * (whi - wlo))
+    if hasbug && w < 1.5 * v + 60.0 {
+        w = 1.5 * v + 60.0
+    }
+    let x1 = x0 + w
+    let b = 32 + 8 * i
+    s[b] = x0
+    s[b + 1] = x1
+    s[b + 2] = top
+    if hasbug {
+        let bmin = x0 + 0.6 * v
+        let bmax = x1 - 0.9 * v
+        let r5 = rnd(s)
+        let r6 = rnd(s)
+        s[b + 3] = 1.0
+        s[b + 4] = bmin + r5 * (bmax - bmin)
+        if r6 < 0.5 {
+            s[b + 5] = -1.0
+        } else {
+            s[b + 5] = 1.0
+        }
+        s[b + 6] = bmin
+        s[b + 7] = bmax
+    } else {
+        s[b + 3] = 0.0
+        s[b + 4] = 0.0
+        s[b + 5] = 0.0
+        s[b + 6] = 0.0
+        s[b + 7] = 0.0
+    }
+    let r7 = rnd(s)
+    let ib = 128 + 12 * i
+    let mut n: i32 = 0
+    if r7 < 0.7 {
+        let sx = ax1 - (reach - gap) / 2.0
+        let upt = JUMP_V / G_HOLD
+        while n < 4 {
+            let t = (0.30 + 0.15 * (n as f64)) * air
+            let mut h = 0.0
+            if t < upt {
+                h = JUMP_V * t - 600.0 * t * t
+            } else {
+                let u = t - upt
+                h = hh - 1100.0 * u * u
+            }
+            let ij = ib + 3 * n
+            s[ij] = sx + v * t
+            s[ij + 1] = atop + h + BODY_H / 2.0
+            s[ij + 2] = 1.0
+            n = n + 1
+        }
+    } else {
+        while n < 4 {
+            let ij = ib + 3 * n
+            s[ij] = 0.0
+            s[ij + 1] = 0.0
+            s[ij + 2] = 0.0
+            n = n + 1
+        }
+    }
+}
+
+@export("drip_init")
+pub fn drip_init(mut state: [f64], seed: u32, wait: u32) {
+    let mut i: i32 = 0
+    while i < 320 {
+        state[i] = 0.0
+        i = i + 1
+    }
+    let mut h: u64 = seed as u64
+    h = (h * 2654435761 + 1013904223) & 4294967295
+    h = h ^ (h >> 16)
+    h = (h * 2246822507) & 4294967295
+    h = h ^ (h >> 13)
+    h = (h * 3266489909) & 4294967295
+    h = h ^ (h >> 16)
+    if h == 0 {
+        h = 2463534242
+    }
+    state[12] = h as f64
+    state[5] = 1.0
+    state[6] = 190.0
+    state[32] = -600.0
+    state[34] = 0.0
+    if wait != 0 {
+        state[1] = 0.0
+        state[33] = 700.0
+    } else {
+        state[1] = 1.0
+        state[33] = 420.0
+    }
+    let mut n: i32 = 1
+    while n < 12 {
+        let a = 32 + 8 * (n - 1)
+        gen(state, n, state[a + 1], state[a + 2], state[a + 1], n >= 3)
+        n = n + 1
+    }
+}
+
+@export("drip_step")
+pub fn drip_step(mut s: [f64], held: u32) {
+    s[10] = 0.0
+    if s[1] == 2.0 {
+        return
+    }
+    let mut ev: f64 = 0.0
+    s[0] = s[0] + DT
+    let down = held != 0
+    let press = down && s[15] == 0.0
+    if down {
+        s[15] = 1.0
+    } else {
+        s[15] = 0.0
+    }
+    if press {
+        s[13] = BUFFER
+        if s[1] == 0.0 {
+            s[1] = 1.0
+        }
+    }
+    // jump
+    if s[13] > 0.0 && (s[5] == 1.0 || s[14] > 0.0) {
+        s[4] = JUMP_V
+        s[5] = 0.0
+        s[13] = 0.0
+        s[14] = 0.0
+        s[16] = 0.0
+        ev = ev + 1.0
+    }
+    // run
+    let spd = speed_at(s[7])
+    s[6] = spd
+    let xb = s[2]
+    let dx = spd * DT
+    let stand = stand_index(s, xb, s[3])
+    s[2] = xb + dx
+    if s[1] == 0.0 {
+        let mut i: i32 = 0
+        while i < 12 {
+            let b = 32 + 8 * i
+            if i == stand {
+                s[b + 1] = s[b + 1] + dx
+            } else {
+                s[b] = s[b] + dx
+                s[b + 1] = s[b + 1] + dx
+                if s[b + 3] != 0.0 {
+                    s[b + 4] = s[b + 4] + dx
+                    s[b + 6] = s[b + 6] + dx
+                    s[b + 7] = s[b + 7] + dx
+                }
+            }
+            i = i + 1
+        }
+        let mut j: i32 = 0
+        while j < 48 {
+            let q = 128 + 3 * j
+            if s[q + 2] != 0.0 {
+                s[q] = s[q] + dx
+            }
+            j = j + 1
+        }
+    }
+    // wall
+    let mut i: i32 = 0
+    while i < 12 {
+        let b = 32 + 8 * i
+        if s[2] + FOOT > s[b] && s[2] - FOOT < s[b + 1] && s[3] < s[b + 2] - STEP_UP {
+            s[2] = s[b] - FOOT
+        }
+        i = i + 1
+    }
+    if s[1] == 1.0 {
+        s[7] = s[7] + (s[2] - xb)
+    }
+    // up and down
+    if s[5] == 1.0 {
+        if !under_exact(s, s[2], s[3]) {
+            s[5] = 0.0
+            s[14] = COYOTE
+        }
+    }
+    if s[5] == 0.0 {
+        let mut g = G_FALL
+        if s[4] > 0.0 {
+            if down || s[16] == 1.0 {
+                g = G_HOLD
+            } else {
+                g = G_CUT
+            }
+        }
+        let mut vy = s[4] - g * DT
+        if vy < 0.0 - MAX_FALL {
+            vy = 0.0 - MAX_FALL
+        }
+        s[4] = vy
+        s[3] = s[3] + vy * DT
+        if vy <= 0.0 {
+            let mut p: i32 = 0
+            while p < 12 {
+                let b = 32 + 8 * p
+                let top = s[b + 2]
+                if s[2] + FOOT > s[b] && s[2] - FOOT < s[b + 1] && top - STEP_UP <= s[3] && s[3] <= top {
+                    s[3] = top
+                    s[4] = 0.0
+                    s[5] = 1.0
+                    s[16] = 0.0
+                    ev = ev + 2.0
+                    p = 12
+                }
+                p = p + 1
+            }
+        }
+    }
+    // timers
+    s[13] = s[13] - DT
+    if s[13] < 0.0 {
+        s[13] = 0.0
+    }
+    s[14] = s[14] - DT
+    if s[14] < 0.0 {
+        s[14] = 0.0
+    }
+    // bugs
+    let mut ended = false
+    let mut b2: i32 = 0
+    while b2 < 12 {
+        let b = 32 + 8 * b2
+        if s[b + 3] == 1.0 {
+            let mut nx = s[b + 4] + s[b + 5] * BUG_SPEED * DT
+            if nx >= s[b + 7] {
+                nx = s[b + 7]
+                s[b + 5] = -1.0
+            }
+            if nx <= s[b + 6] {
+                nx = s[b + 6]
+                s[b + 5] = 1.0
+            }
+            s[b + 4] = nx
+        }
+        b2 = b2 + 1
+    }
+    // touching bugs
+    let mut popped = false
+    b2 = 0
+    while b2 < 12 {
+        let b = 32 + 8 * b2
+        if s[b + 3] == 1.0 {
+            let top = s[b + 2]
+            let dxb = fabs(s[2] - s[b + 4])
+            if s[3] < top + BUG_H && s[3] + BODY_H > top {
+                if s[5] == 0.0 && s[4] < 0.0 && s[3] >= top + BUG_H - 14.0 && dxb < 34.0 {
+                    s[b + 3] = 2.0
+                    s[4] = BOUNCE_V
+                    s[16] = 1.0
+                    popped = true
+                } else {
+                    if dxb < 26.0 {
+                        ended = true
+                        s[11] = 2.0
+                    }
+                }
+            }
+        }
+        b2 = b2 + 1
+    }
+    if popped {
+        ev = ev + 8.0
+    }
+    // items
+    let mut got = false
+    let mut j: i32 = 0
+    while j < 48 {
+        let q = 128 + 3 * j
+        if s[q + 2] == 1.0 {
+            if fabs(s[2] - s[q]) < FOOT + ITEM_R && s[3] - ITEM_R < s[q + 1] && s[q + 1] < s[3] + BODY_H + ITEM_R {
+                s[q + 2] = 2.0
+                s[8] = s[8] + 1.0
+                got = true
+            }
+        }
+        j = j + 1
+    }
+    if got {
+        ev = ev + 4.0
+    }
+    // falling
+    if s[3] < DEATH_Y && !ended {
+        ended = true
+        s[11] = 1.0
+    }
+    if ended {
+        s[1] = 2.0
+        ev = ev + 16.0
+    }
+    let fl: i64 = (s[7] / 10.0) as i64
+    s[9] = (fl as f64) + 5.0 * s[8]
+    s[10] = ev
+    // keep the level going
+    if !ended {
+        let mut n: i32 = 0
+        while n < 12 {
+            let b = 32 + 8 * n
+            if s[b + 1] < s[2] - 400.0 {
+                let mut r: i32 = 0
+                let mut best: f64 = -1.0e18
+                let mut m: i32 = 0
+                while m < 12 {
+                    let e = s[32 + 8 * m + 1]
+                    if m != n && e > best {
+                        best = e
+                        r = m
+                    }
+                    m = m + 1
+                }
+                let a = 32 + 8 * r
+                gen(s, n, s[a + 1], s[a + 2], s[7] + (s[a + 1] - s[2]), true)
+            }
+            n = n + 1
+        }
+    }
+}

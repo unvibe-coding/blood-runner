@@ -1,0 +1,350 @@
+namespace drip
+
+// State slots (all f64): see SPEC.md. Mine: 12 jump buffer, 13 coyote, 14 previous held, 15 bounce, 16 rng.
+
+const DT: f64 = 1.0 / 120.0
+const FOOT: f64 = 14.0
+const BODY_H: f64 = 44.0
+const STEP_UP: f64 = 12.0
+const BUG_H: f64 = 26.0
+const BUG_SPEED: f64 = 30.0
+const BOUNCE_V: f64 = 460.0
+const ITEM_R: f64 = 14.0
+const DEATH_Y: f64 = -120.0
+const JUMP_V: f64 = 560.0
+const G_HOLD: f64 = 1200.0
+const G_CUT: f64 = 3600.0
+const G_FALL: f64 = 2200.0
+const MAX_FALL: f64 = 900.0
+const COYOTE: f64 = 0.09
+const BUFFER: f64 = 0.12
+const NP: u64 = 12
+const NI: u64 = 48
+
+priv fn fmin(a: f64, b: f64) -> f64 {
+    if a < b { a } else { b }
+}
+
+priv fn fmax(a: f64, b: f64) -> f64 {
+    if a > b { a } else { b }
+}
+
+priv fn fabs(a: f64) -> f64 {
+    if a < 0.0 { 0.0 - a } else { a }
+}
+
+priv fn speed_at(d: f64) -> f64 {
+    fmin(340.0, 190.0 + d / 200.0)
+}
+
+// mulberry32, its 32-bit state lives in slot 16
+priv fn rnd(mut s: [f64]) -> f64 {
+    let a: u64 = s[16].to_u64()
+    let a1: u64 = (a + 1831565813) & 4294967295
+    s[16] = a1.to_f64()
+    let t1: u64 = ((a1 ^ (a1 >> 15)) * (a1 | 1)) & 4294967295
+    let t2: u64 = (t1 ^ (t1 + (((t1 ^ (t1 >> 7)) * (t1 | 61)) & 4294967295))) & 4294967295
+    let t3: u64 = (t2 ^ (t2 >> 14)) & 4294967295
+    t3.to_f64() / 4294967296.0
+}
+
+// Makes pillar record i (and its 4 items) after a pillar ending at ax1 with height atop.
+priv fn spawn(mut s: [f64], i: u64, ax1: f64, atop: f64, da: f64, allow_bug: bool) {
+    let v: f64 = speed_at(da)
+    let k: f64 = fmin(1.0, fmax(0.0, da / 30000.0))
+    let lo: f64 = atop - (40.0 + 50.0 * k)
+    let hi: f64 = atop + (30.0 + 30.0 * k)
+    let r0: f64 = rnd(mut s)
+    let top: f64 = fmin(140.0, fmax(0.0, lo + (hi - lo) * r0))
+    let rise: f64 = top - atop
+    let h: f64 = JUMP_V * JUMP_V / (2.0 * G_HOLD)
+    let air: f64 = JUMP_V / G_HOLD + (fmax(0.0, 2.0 * (h - rise) / G_FALL)).sqrt()
+    let reach: f64 = v * air
+    let r1: f64 = rnd(mut s)
+    let gap: f64 = reach * (0.35 + 0.15 * k + (0.20 + 0.05 * k) * r1)
+    let r2: f64 = rnd(mut s)
+    let has_bug: bool = allow_bug && r2 < 0.25 + 0.35 * k
+    let r3: f64 = rnd(mut s)
+    let w0: f64 = v * (1.3 - 0.4 * k + (0.7 - 0.2 * k) * r3)
+    let w: f64 = if has_bug { fmax(w0, 1.5 * v + 60.0) } else { w0 }
+    let x0: f64 = ax1 + gap
+    let x1: f64 = x0 + w
+    let p: u64 = 32 + 8 * i
+    s[p] = x0
+    s[p + 1] = x1
+    s[p + 2] = top
+    if has_bug {
+        let bmin: f64 = x0 + 0.6 * v
+        let bmax: f64 = x1 - 0.9 * v
+        let r4: f64 = rnd(mut s)
+        let r5: f64 = rnd(mut s)
+        s[p + 3] = 1.0
+        s[p + 4] = bmin + (bmax - bmin) * r4
+        s[p + 5] = if r5 < 0.5 { 0.0 - 1.0 } else { 1.0 }
+        s[p + 6] = bmin
+        s[p + 7] = bmax
+    } else {
+        s[p + 3] = 0.0
+        s[p + 4] = 0.0
+        s[p + 5] = 1.0
+        s[p + 6] = 0.0
+        s[p + 7] = 0.0
+    }
+    let r6: f64 = rnd(mut s)
+    let q: u64 = 128 + 12 * i
+    if r6 < 0.7 {
+        let sx: f64 = ax1 - (reach - gap) / 2.0
+        let up: f64 = JUMP_V / G_HOLD
+        for j in 0..4 {
+            let t: f64 = (0.30 + 0.15 * j.to_f64()) * air
+            let hg: f64 = if t < up { JUMP_V * t - 0.5 * G_HOLD * t * t } else { h - 0.5 * G_FALL * (t - up) * (t - up) }
+            s[q + 3 * j] = sx + v * t
+            s[q + 3 * j + 1] = atop + hg + BODY_H / 2.0
+            s[q + 3 * j + 2] = 1.0
+        }
+    } else {
+        for j in 0..4 {
+            s[q + 3 * j] = 0.0
+            s[q + 3 * j + 1] = 0.0
+            s[q + 3 * j + 2] = 0.0
+        }
+    }
+}
+
+// Replaces pillars that are more than 400 behind the drop.
+priv fn refill(mut s: [f64]) {
+    for i in 0..NP {
+        let p: u64 = 32 + 8 * i
+        if s[p + 1] < s[2] - 400.0 {
+            let r: u64 = 0
+            for k in 1..NP {
+                if s[32 + 8 * k + 1] > s[32 + 8 * r + 1] {
+                    r = k
+                }
+            }
+            let ax1: f64 = s[32 + 8 * r + 1]
+            let atop: f64 = s[32 + 8 * r + 2]
+            let da: f64 = s[7] + (ax1 - s[2])
+            spawn(mut s, i, ax1, atop, da, true)
+        }
+    }
+}
+
+@export("drip_init")
+pub fn drip_init(mut state: [f64], seed: u32, wait: u32) {
+    for i in 0..320 {
+        state[i] = 0.0
+    }
+    state[1] = if wait != 0 { 0.0 } else { 1.0 }
+    state[5] = 1.0
+    state[6] = 190.0
+    let s0: u64 = ((seed.to_u64() * 2654435761) & 4294967295) ^ 2779096485
+    state[16] = s0.to_f64()
+    let d1: f64 = rnd(mut state)
+    let d2: f64 = rnd(mut state)
+    state[32] = 0.0 - 600.0
+    state[33] = if wait != 0 { 700.0 } else { 420.0 }
+    state[34] = 0.0
+    state[37] = 1.0
+    for i in 1..NP {
+        let a: u64 = 32 + 8 * (i - 1)
+        let ax1: f64 = state[a + 1]
+        let atop: f64 = state[a + 2]
+        spawn(mut state, i, ax1, atop, state[7] + (ax1 - state[2]), i > 2)
+    }
+}
+
+@export("drip_step")
+pub fn drip_step(mut state: [f64], held: u32) {
+    state[10] = 0.0
+    if state[1] == 2.0 {
+        return
+    }
+    state[0] = state[0] + DT
+    let down: bool = held != 0
+    let pressed: bool = down && state[14] == 0.0
+    state[14] = if down { 1.0 } else { 0.0 }
+    if pressed {
+        state[12] = BUFFER
+        if state[1] == 0.0 {
+            state[1] = 1.0
+        }
+    }
+
+    let ev: f64 = 0.0
+
+    // jump
+    if state[12] > 0.0 && (state[5] == 1.0 || state[13] > 0.0) {
+        state[4] = JUMP_V
+        state[5] = 0.0
+        state[12] = 0.0
+        state[13] = 0.0
+        ev += 1.0
+    }
+
+    // run
+    let xb: f64 = state[2]
+    let spd: f64 = speed_at(state[7])
+    let dx: f64 = spd * DT
+    state[6] = spd
+    state[2] = xb + dx
+    if state[1] == 0.0 {
+        let stand: u64 = 99
+        for i in 0..NP {
+            let p: u64 = 32 + 8 * i
+            if stand == 99 && state[2] + FOOT > state[p] && state[2] - FOOT < state[p + 1] && state[3] >= state[p + 2] - STEP_UP && state[3] <= state[p + 2] {
+                stand = i
+            }
+        }
+        for i in 0..NP {
+            let p: u64 = 32 + 8 * i
+            if i == stand {
+                state[p + 1] += dx
+            } else {
+                state[p] += dx
+                state[p + 1] += dx
+                state[p + 4] += dx
+                state[p + 6] += dx
+                state[p + 7] += dx
+            }
+        }
+        for j in 0..NI {
+            state[128 + 3 * j] += dx
+        }
+    }
+
+    // wall
+    for i in 0..NP {
+        let p: u64 = 32 + 8 * i
+        if state[2] + FOOT > state[p] && state[2] - FOOT < state[p + 1] && state[3] < state[p + 2] - STEP_UP {
+            state[2] = state[p] - FOOT
+        }
+    }
+    if state[1] == 1.0 {
+        state[7] += state[2] - xb
+    }
+
+    // up and down
+    if state[5] == 1.0 {
+        let under: bool = false
+        for i in 0..NP {
+            let p: u64 = 32 + 8 * i
+            if state[2] + FOOT > state[p] && state[2] - FOOT < state[p + 1] && state[p + 2] == state[3] {
+                under = true
+            }
+        }
+        if !under {
+            state[5] = 0.0
+            state[13] = COYOTE
+        }
+    }
+    if state[5] == 0.0 {
+        let g: f64 = if state[4] > 0.0 {
+            if down || state[15] > 0.0 { G_HOLD } else { G_CUT }
+        } else {
+            G_FALL
+        }
+        let vy: f64 = fmax(state[4] - g * DT, 0.0 - MAX_FALL)
+        state[4] = vy
+        state[3] += vy * DT
+        if vy <= 0.0 {
+            let best: f64 = 0.0 - 1000000.0
+            let found: bool = false
+            for i in 0..NP {
+                let p: u64 = 32 + 8 * i
+                let top: f64 = state[p + 2]
+                if state[2] + FOOT > state[p] && state[2] - FOOT < state[p + 1] && top - STEP_UP <= state[3] && state[3] <= top && top > best {
+                    best = top
+                    found = true
+                }
+            }
+            if found {
+                state[3] = best
+                state[4] = 0.0
+                state[5] = 1.0
+                state[15] = 0.0
+                ev += 2.0
+            }
+        }
+    }
+
+    // timers
+    state[12] = fmax(0.0, state[12] - DT)
+    state[13] = fmax(0.0, state[13] - DT)
+
+    // bugs walk
+    for i in 0..NP {
+        let p: u64 = 32 + 8 * i
+        if state[p + 3] == 1.0 {
+            let nx: f64 = state[p + 4] + state[p + 5] * BUG_SPEED * DT
+            if nx >= state[p + 7] {
+                state[p + 4] = state[p + 7]
+                state[p + 5] = 0.0 - 1.0
+            } else if nx <= state[p + 6] {
+                state[p + 4] = state[p + 6]
+                state[p + 5] = 1.0
+            } else {
+                state[p + 4] = nx
+            }
+        }
+    }
+
+    // touching a bug
+    let died: bool = false
+    let cause: f64 = 0.0
+    let popped: bool = false
+    for i in 0..NP {
+        let p: u64 = 32 + 8 * i
+        if state[p + 3] == 1.0 {
+            let top: f64 = state[p + 2]
+            let bx: f64 = fabs(state[2] - state[p + 4])
+            let y: f64 = state[3]
+            if y < top + BUG_H && y + BODY_H > top {
+                if state[5] == 0.0 && state[4] < 0.0 && y >= top + BUG_H - 14.0 && bx < 34.0 {
+                    state[p + 3] = 2.0
+                    state[4] = BOUNCE_V
+                    state[15] = 1.0
+                    popped = true
+                } else if bx < 26.0 {
+                    if !died {
+                        cause = 2.0
+                    }
+                    died = true
+                }
+            }
+        }
+    }
+    if popped {
+        ev += 8.0
+    }
+
+    // items
+    let collected: bool = false
+    for j in 0..NI {
+        let q: u64 = 128 + 3 * j
+        if state[q + 2] == 1.0 && fabs(state[2] - state[q]) < FOOT + ITEM_R && state[3] - ITEM_R < state[q + 1] && state[q + 1] < state[3] + BODY_H + ITEM_R {
+            state[q + 2] = 2.0
+            state[8] += 1.0
+            collected = true
+        }
+    }
+    if collected {
+        ev += 4.0
+    }
+
+    // falling
+    if !died && state[3] < DEATH_Y {
+        died = true
+        cause = 1.0
+    }
+    if died {
+        state[1] = 2.0
+        state[11] = cause
+        ev += 16.0
+    }
+    state[10] = ev
+    state[9] = (state[7] / 10.0).floor() + 5.0 * state[8]
+    if !died {
+        refill(mut state)
+    }
+}

@@ -1,0 +1,9 @@
+[check] rejected type_mismatch: found `?4`; this expression's type is still open — annotate the binding or the argument (drip.drip_step) at src/drip.blood:307:21 (expr 859)
+   --> src/drip.blood:307:21
+    |
+307 |                     cause = 2.0
+[check] rejected type_mismatch: found `?4`; this expression's type is still open — annotate the binding or the argument (drip.drip_step) at src/drip.blood:331:13 (expr 979)
+   --> src/drip.blood:331:13
+    |
+331 |             cause = 1.0
+error: 1 definition(s) refused
